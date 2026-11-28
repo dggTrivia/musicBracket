@@ -1,0 +1,8 @@
+{
+  "Rules": [{
+    "ID": "expire-shared-results",
+    "Status": "Enabled",
+    "Filter": { "Prefix": "image:" },
+    "Expiration": { "Days": 30 }
+  }]
+}

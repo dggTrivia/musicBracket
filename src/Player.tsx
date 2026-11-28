@@ -85,6 +85,18 @@ export function SongPlayer({
   onActivate: () => void;
   onEdit?: () => void;
 }) {
+  const [trim, setTrim] = useState(100);
+  useEffect(() => {
+    try {
+      const saved = Number(
+        localStorage.getItem("musicbracket.volume." + song.id) ?? 100,
+      );
+      setTrim(Math.max(0, Math.min(150, saved)));
+    } catch {
+      setTrim(100);
+    }
+  }, [song.id]);
+  const outputVolume = Math.min(100, Math.round((volume * trim) / 100));
   const mount = useRef<HTMLDivElement>(null),
     player = useRef<PlayerAPI | null>(null);
   const hasPlayed = useRef(false);
@@ -158,7 +170,7 @@ export function SongPlayer({
             onReady: () => {
               if (disposed) return;
               setReady(true);
-              player.current?.setVolume(volume);
+              player.current?.setVolume(outputVolume);
               if (activeRef.current) player.current?.playVideo();
             },
             onError: (event: { data: number }) => {
@@ -200,8 +212,8 @@ export function SongPlayer({
     else if (hasPlayed.current) player.current?.pauseVideo();
   }, [active, ready]);
   useEffect(() => {
-    player.current?.setVolume(volume);
-  }, [volume]);
+    player.current?.setVolume(outputVolume);
+  }, [outputVolume, ready]);
   return (
     <>
       <div
@@ -243,6 +255,33 @@ export function SongPlayer({
           <Play size={13} /> Click to enable sound
         </button>
       )}
+      <label
+        className="song-volume"
+        title="Adjust this upload relative to the main volume. YouTube loudness varies between uploads."
+      >
+        Song volume
+        <input
+          aria-label={`Volume adjustment for ${song.title}`}
+          type="range"
+          min="0"
+          max="150"
+          step="5"
+          value={trim}
+          onChange={(event) => {
+            const value = Number(event.target.value);
+            setTrim(value);
+            try {
+              localStorage.setItem(
+                "musicbracket.volume." + song.id,
+                String(value),
+              );
+            } catch {
+              /* Playback remains available when storage is full. */
+            }
+          }}
+        />
+        <output>{trim}%</output>
+      </label>
       <div className="source-tools">
         <button
           disabled={!ready || unavailable}

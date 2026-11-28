@@ -102,7 +102,15 @@ test("mixed fields balance artists, redistribute spare slots and deduplicate col
 });
 
 test("share links preserve the full tree, frozen videos and timestamps across origins", async () => {
-  const snapshot = challengeSnapshot(definition(), {
+  const original = makeDefinition(
+    { ...options, randomness: 0 },
+    songs,
+    definition().albums,
+    definition().artist,
+  );
+  original.songs.find((song) => song.id === "a0")!.scoreSource =
+    "Quality: initial estimate · Popularity: initial estimate";
+  const snapshot = challengeSnapshot(original, {
     a0: { primary: "abcdefghijk", start: 30 },
   });
   const link = await createPortableChallengeLink(
@@ -116,6 +124,7 @@ test("share links preserve the full tree, frozen videos and timestamps across or
     "abcdefghijk",
   );
   assert.equal(replay.sharedSources?.a0.start, 30);
+  assert.equal(replay.songs.find((s) => s.id === "a0")?.qualityEstimated, true);
   assert.ok(!("picks" in replay));
   await assert.rejects(readChallengeLink("#bracket=v1.invalid"));
   await assert.rejects(readChallengeLink("#bracket=v2.abc"));

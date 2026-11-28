@@ -64,12 +64,34 @@ function seedOrder(n: number): number[] {
 
 export function selectEntrants(options: BracketOptions, songs: Song[]) {
   const score = (song: Song) => selectionScore(song, options.popularityWeight);
+  const rng = random(options.seed);
+  const selection = new Map(
+    [...songs]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((song) => [
+        song.id,
+        score(song) +
+          (rng() - 0.5) * (options.size ? options.randomness : 0) * 0.7,
+      ]),
+  );
   const albumSets = Object.entries(
     options.artistAlbums ?? { [options.artistId]: options.albumIds },
   ).map(([artistId, albums]) => ({ artistId, albums: new Set(albums) }));
   const ranked = songs
     .filter((song) => options.includeInterludes || song.kind === "song")
-    .sort((a, b) => score(b) - score(a) || a.id.localeCompare(b.id));
+    .filter(
+      (song) =>
+        !options.verifiedQualityOnly ||
+        (!(
+          song.qualityEstimated ??
+          /^Quality: .*estimate/i.test(song.scoreSource)
+        ) &&
+          /RYM/i.test(song.scoreSource)),
+    )
+    .sort(
+      (a, b) =>
+        selection.get(b.id)! - selection.get(a.id)! || a.id.localeCompare(b.id),
+    );
   const pools = albumSets.map(({ artistId, albums }) => ({
     artistId,
     songs: ranked.filter(

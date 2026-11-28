@@ -1,10 +1,29 @@
+import { migrateFallbacks } from "./migrations";
 import type { HistoryEntry, Run, Settings, SourceOverride } from "./types";
 import { currentMatch } from "./engine";
+function historySummary(entry: HistoryEntry): HistoryEntry {
+  return {
+    ...entry,
+    full: entry.thumbnail ?? new Blob(),
+    top: undefined,
+    top8: undefined,
+    summary: true,
+  };
+}
 const database = new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open("musicbracket", 1);
+  const request = indexedDB.open("musicbracket", 2);
   request.onupgradeneeded = () => {
     for (const name of ["runs", "history", "settings", "sources"])
-      request.result.createObjectStore(name);
+      if (!request.result.objectStoreNames.contains(name))
+        request.result.createObjectStore(name);
+    const summaries = request.result.createObjectStore("history-summaries");
+    const cursor = request.transaction!.objectStore("history").openCursor();
+    cursor.onsuccess = () => {
+      const row = cursor.result;
+      if (!row) return;
+      summaries.put(historySummary(row.value), row.key);
+      row.continue();
+    };
   };
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error);
@@ -42,20 +61,40 @@ export const storage = {
     const db = await database;
     return new Promise<{ runs: Run[]; history: HistoryEntry[] }>(
       (resolve, reject) => {
-        const tx = db.transaction(["runs", "history"], "readwrite");
+        const tx = db.transaction(
+          ["runs", "history", "history-summaries"],
+          "readwrite",
+        );
         const store = tx.objectStore("runs");
         const runs = store.getAll();
-        const history = tx.objectStore("history").getAll();
+        const history = tx.objectStore("history-summaries").getAll();
         let active: Run[] = [];
         history.onsuccess = () => {
           const archived = new Set(
             (history.result as HistoryEntry[]).map((entry) => entry.id),
           );
-          active = (runs.result as Run[]).filter((run) => {
-            if (!archived.has(run.id)) return true;
-            store.delete(run.id);
-            return false;
-          });
+          active = (runs.result as Run[])
+            .map((run) => {
+              const migrated = migrateFallbacks(run);
+              if (migrated !== run) store.put(migrated, migrated.id);
+              return migrated;
+            })
+            .filter((run) => {
+              if (!archived.has(run.id)) return true;
+              store.delete(run.id);
+              return false;
+            });
+          for (const entry of history.result as HistoryEntry[]) {
+            if (!entry.result) continue;
+            const result = migrateFallbacks(entry.result);
+            if (result !== entry.result) {
+              entry.result = result;
+              tx.objectStore("history-summaries").put(
+                historySummary(entry),
+                entry.id,
+              );
+            }
+          }
         };
         tx.oncomplete = () =>
           resolve({ runs: active, history: history.result });
@@ -64,6 +103,7 @@ export const storage = {
     );
   },
   saveRun: async (run: Run, { previous }: { previous?: Run } = {}) => {
+    run = migrateFallbacks(run);
     const db = await database;
     return new Promise<void>((resolve, reject) => {
       const tx = db.transaction(["runs", "history"], "readwrite"),
@@ -107,13 +147,43 @@ export const storage = {
     });
   },
   deleteRun: (id: string) => remove("runs", id),
-  deleteHistory: (id: string) => remove("history", id),
+  historyEntry: async (id: string) => {
+    const db = await database;
+    return new Promise<HistoryEntry>((resolve, reject) => {
+      const tx = db.transaction("history");
+      const request = tx.objectStore("history").get(id);
+      request.onsuccess = () => {
+        const entry = request.result as HistoryEntry | undefined;
+        if (!entry) return reject(Error("Result no longer exists."));
+        resolve(
+          entry.result
+            ? { ...entry, result: migrateFallbacks(entry.result) }
+            : entry,
+        );
+      };
+      request.onerror = () => reject(request.error);
+    });
+  },
+  deleteHistory: async (id: string) => {
+    const db = await database;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(["history", "history-summaries"], "readwrite");
+      tx.objectStore("history").delete(id);
+      tx.objectStore("history-summaries").delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  },
   clearBrackets: async () => {
     const db = await database;
     return new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(["runs", "history"], "readwrite");
+      const tx = db.transaction(
+        ["runs", "history", "history-summaries"],
+        "readwrite",
+      );
       tx.objectStore("runs").clear();
       tx.objectStore("history").clear();
+      tx.objectStore("history-summaries").clear();
       tx.oncomplete = () => resolve();
       tx.onabort = () =>
         reject(tx.error ?? Error("Saved brackets could not be cleared."));
@@ -122,7 +192,10 @@ export const storage = {
   archive: async (entry: HistoryEntry) => {
     const db = await database;
     return new Promise<boolean>((resolve, reject) => {
-      const tx = db.transaction(["runs", "history"], "readwrite");
+      const tx = db.transaction(
+        ["runs", "history", "history-summaries"],
+        "readwrite",
+      );
       const runs = tx.objectStore("runs");
       const request = runs.get(entry.id);
       let archived = false;
@@ -132,6 +205,10 @@ export const storage = {
         if (entry.result && saved.updatedAt !== entry.result.updatedAt) return;
         archived = true;
         tx.objectStore("history").put(entry, entry.id);
+        tx.objectStore("history-summaries").put(
+          historySummary(entry),
+          entry.id,
+        );
         runs.delete(entry.id);
       };
       tx.oncomplete = () => resolve(archived);

@@ -1,6 +1,6 @@
 # MusicBracket
 
-Pick your favorite songs in a knockout bracket, with YouTube playback built in. Includes **88 artists, 1,153 albums and 15,109 tracks** across hip-hop, pop, R&B, soul, rock, jazz and electronic music.
+Pick your favorite songs in a knockout bracket, with YouTube playback built in. Includes **88 artists, 1,223 albums and 15,343 tracks** across hip-hop, pop, R&B, soul, rock, jazz and electronic music.
 
 ## Install & play on Windows
 
@@ -16,7 +16,7 @@ Search or filter artists by genre, then choose one artist, mix 2–8, or try a s
 
 - Play every selected song or a smaller bracket with balanced seeding.
 - Speed up the opening round with up to four songs per matchup, or start songs at 40 seconds.
-- Undo picks, resume saved runs, and export full-bracket or Final 16 images.
+- Undo picks, resume saved runs, and export full-bracket or Final 16 / Final 8 images.
 - Share an exact bracket through a replay link. Use the hosted site when sending a link to a friend.
 
 Progress saves automatically in your browser. Choose Soul Paper or Streaming Club in Settings.

@@ -1,7 +1,7 @@
 import { decisionCount, validateDefinition } from "./engine";
 import type { Definition, Run, SourceOverride } from "./types";
 
-export type ResultView = "full" | "top";
+export type ResultView = "full" | "top" | "top8";
 
 export function restoreResult(definition: Definition, picks: string): Run {
   if (picks.length > 25_000 || !/^[0-9]+(?:\.[0-9]+)*$/.test(picks))
@@ -57,7 +57,7 @@ export async function createResultLink(
   const portable = await createPortableChallengeLink(run.definition, base);
   const url = new URL(base);
   const picks = resultPicks(run);
-  const suffix = mode === "top" ? "/16" : "";
+  const suffix = mode === "top8" ? "/8" : mode === "top" ? "/16" : "";
   if (
     /^(localhost|127(?:\.\d+){3}|\[::1\])$|\.localhost$/i.test(url.hostname)
   ) {
@@ -93,7 +93,7 @@ export async function createResultLink(
 
 export async function readResultLink(hash: string) {
   if (hash.startsWith("#result=")) {
-    const portable = /^#result=([\w-]+)~([0-9.]+)(\/16)?$/.exec(hash);
+    const portable = /^#result=([\w-]+)~([0-9.]+)(\/(?:16|8))?$/.exec(hash);
     if (!portable || hash.length > maxLinkPayload + 25_020)
       throw Error("This result link is invalid.");
     return {
@@ -101,10 +101,15 @@ export async function readResultLink(hash: string) {
         await readChallengeLink(prefix + portable[1]),
         portable[2],
       ),
-      mode: portable[3] ? ("top" as const) : ("full" as const),
+      mode:
+        portable[3] === "/8"
+          ? ("top8" as const)
+          : portable[3]
+            ? ("top" as const)
+            : ("full" as const),
     };
   }
-  const match = /^#r=([\w-]{16})(\/16)?$/.exec(hash);
+  const match = /^#r=([\w-]{16})(\/(?:16|8))?$/.exec(hash);
   if (!match) throw Error("This result link is invalid.");
   const response = await fetch(`/api/brackets/${match[1]}`, {
     signal: AbortSignal.timeout(20000),
@@ -116,7 +121,15 @@ export async function readResultLink(hash: string) {
   if (!definition?.startsWith("#bracket=v1.") || !picks)
     throw Error("This link has no finished result.");
   const run = restoreResult(await readChallengeLink(definition), picks);
-  return { run, mode: match[2] ? ("top" as const) : ("full" as const) };
+  return {
+    run,
+    mode:
+      match[2] === "/8"
+        ? ("top8" as const)
+        : match[2]
+          ? ("top" as const)
+          : ("full" as const),
+  };
 }
 
 const prefix = "#bracket=v1.";
@@ -156,6 +169,10 @@ export function challengeSnapshot(
       albumId: song.albumId,
       kind: song.kind,
       quality: song.quality,
+      qualityEstimated:
+        (song.qualityEstimated ??
+          /^Quality: .*estimate/i.test(song.scoreSource)) ||
+        undefined,
       popularity: song.popularity,
       scoreSource: "Shared bracket",
       duration: song.duration,

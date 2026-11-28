@@ -1,7 +1,28 @@
+import { ChallengeLanding } from "./components/ChallengeLanding";
+import { roundTitle } from "./roundTitle";
+import {
+  SharedResultImage,
+  freezeResult,
+  championSong,
+  ListenDialog,
+  ResultDialog,
+  BracketTree,
+  ResultSong,
+  type ResultTheme,
+} from "./components/Results";
+import { SourceEditor } from "./components/SourceEditor";
+import { HistoryCard } from "./components/HistoryCard";
+import { imageModes, imageShareLabel } from "./imageViews";
+
+import {
+  PickerViewControl,
+  SongWeightControl,
+  SettingLabel,
+} from "./components/SetupControls";
+import { SongScores, Cover, PageTitle, Empty } from "./components/MusicDetails";
 import {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -17,10 +38,7 @@ import {
   Download,
   History,
   House,
-  Info,
-  LayoutGrid,
   Library,
-  List,
   Menu,
   Moon,
   Pin,
@@ -72,7 +90,7 @@ import {
 } from "./engine";
 import { download, storage } from "./storage";
 import { exportBracket, renderHistoryEntry } from "./exports";
-import { parseVideo, SongPlayer } from "./Player";
+import { SongPlayer } from "./Player";
 import type { SongPlayback } from "./Player";
 import { useDialogFocus } from "./useDialogFocus";
 import { artistCategories } from "./artistCategories";
@@ -232,18 +250,6 @@ function historyReplaceWithoutHash() {
 function keepMenuInHistory(url?: string) {
   if (!window.history.state?.musicBracketMenuGuard)
     window.history.pushState(menuGuard, "", url);
-}
-function roundTitle(round: number, total: number) {
-  switch (total - round) {
-    case 1:
-      return "Final";
-    case 2:
-      return "Semifinals";
-    case 3:
-      return "Quarterfinals";
-    default:
-      return `Round ${round + 1}`;
-  }
 }
 let roundAudio: AudioContext | undefined;
 function prepareRoundCue(volume: number) {
@@ -566,6 +572,7 @@ export default function App() {
             ...(song.scoreSource !== "Personal override"
               ? {
                   quality: published.quality,
+                  qualityEstimated: published.qualityEstimated,
                   popularity: published.popularity,
                   scoreSource: published.scoreSource,
                 }
@@ -1373,35 +1380,13 @@ export default function App() {
             />
           )}
           {view === "new" && incoming && (
-            <section className="challenge-card">
-              <Link2 size={26} aria-hidden="true" />
-              <h1>{incoming.options.name || incoming.artist.name}</h1>
-              <p>
-                {incoming.songs.length} songs · {decisionCount(incoming)} picks
-              </p>
-              {incoming.artists && (
-                <p>{incoming.artists.map((a) => a.name).join(" · ")}</p>
-              )}
-              <p>Play your friend’s bracket with your own picks.</p>
-              {activeRuns.length >= 5 && (
-                <p>
-                  Five active runs are saved. Finish or delete one to start this
-                  replay.
-                </p>
-              )}
-              <div className="inline">
-                <button
-                  className="primary"
-                  disabled={busy || activeRuns.length >= 5}
-                  onClick={() => void start(incoming)}
-                >
-                  Play this bracket <ArrowRight size={16} />
-                </button>
-                <button className="secondary" onClick={dismissChallenge}>
-                  Back to setup
-                </button>
-              </div>
-            </section>
+            <ChallengeLanding
+              definition={incoming}
+              busy={busy}
+              full={activeRuns.length >= 5}
+              onPlay={() => void start(incoming)}
+              onBack={dismissChallenge}
+            />
           )}
           {view === "new" && !incoming && (
             <>
@@ -1864,8 +1849,9 @@ export default function App() {
                           label="Shuffle character"
                         >
                           Balanced spreads high-scoring songs across the
-                          bracket. Surprising adds more variation to the
-                          matchups.
+                          bracket. Surprising varies the matchups and lets
+                          lower-scoring songs enter smaller brackets. Preview &
+                          shuffle shows the selected songs before you start.
                         </SettingLabel>
                         <strong>
                           {options.randomness < 25
@@ -1888,6 +1874,22 @@ export default function App() {
                           <span>Balanced</span>
                           <span>Surprising</span>
                         </span>
+                      </div>
+                      <div className="check-field">
+                        <input
+                          id="verified-quality"
+                          type="checkbox"
+                          checked={options.verifiedQualityOnly ?? false}
+                          onChange={(e) =>
+                            setOption("verifiedQualityOnly", e.target.checked)
+                          }
+                        />
+                        <SettingLabel
+                          id="verified-quality"
+                          label="Only verified quality scores"
+                        >
+                          Exclude tracks with estimated quality scores.
+                        </SettingLabel>
                       </div>
                       <div className="check-field">
                         <input
@@ -1957,7 +1959,9 @@ export default function App() {
                           <small>
                             {mixed
                               ? "Choose enough albums for every artist to have a song in the mix."
-                              : "Select at least two songs."}
+                              : options.verifiedQualityOnly
+                                ? "Select albums with at least two verified tracks, or turn off the verified-only filter."
+                                : "Select at least two songs."}
                           </small>
                         )}
                       </div>
@@ -2125,6 +2129,12 @@ export default function App() {
                           </div>
                         </div>
                         <div className="player-wrap">
+                          <button
+                            className="mobile-listen secondary"
+                            onClick={() => activate(song.id)}
+                          >
+                            <Play size={14} /> Listen to {song.title}
+                          </button>
                           <SongPlayer
                             ref={(controls) => {
                               if (controls)
@@ -2461,6 +2471,26 @@ export default function App() {
                     : `${c.artists.length} artists · ${libraryAlbumCount} albums · ${libraryTracks.length} tracks`
                 }
               />
+              <p className="field-note">
+                {
+                  libraryTracks.filter(
+                    (song) =>
+                      !(
+                        song.qualityEstimated ??
+                        /^Quality: .*estimate/i.test(song.scoreSource)
+                      ) && /RYM/i.test(song.scoreSource),
+                  ).length
+                }{" "}
+                tracks with verified quality scores ·{" "}
+                {
+                  libraryTracks.filter(
+                    (song) =>
+                      song.qualityEstimated ??
+                      /^Quality: .*estimate/i.test(song.scoreSource),
+                  ).length
+                }{" "}
+                estimated
+              </p>
               <div className="library-tools">
                 <label className="search-field">
                   <Search size={17} />
@@ -3008,6 +3038,7 @@ export default function App() {
                           quality,
                           popularity,
                           scoreSource: "Personal override",
+                          qualityEstimated: undefined,
                         }
                       : s,
                   ),
@@ -3107,137 +3138,6 @@ export default function App() {
     </div>
   );
 }
-type PickerView = "grid" | "list";
-function PickerViewControl({
-  name,
-  view,
-  onChange,
-}: {
-  name: "Artist" | "Album";
-  view: PickerView;
-  onChange: (view: PickerView) => void;
-}) {
-  return (
-    <div className="picker-view" role="group" aria-label={`${name} view`}>
-      <button
-        type="button"
-        aria-label={`${name} grid view`}
-        title="Grid view"
-        aria-pressed={view === "grid"}
-        onClick={() => onChange("grid")}
-      >
-        <LayoutGrid size={16} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        aria-label={`${name} list view`}
-        title="List view"
-        aria-pressed={view === "list"}
-        onClick={() => onChange("list")}
-      >
-        <List size={18} aria-hidden="true" />
-      </button>
-    </div>
-  );
-}
-function SongWeightControl({
-  value,
-  onChange,
-}: {
-  value: number;
-  onChange: (value: number) => void;
-}) {
-  const quality = 100 - value;
-  return (
-    <div className="field range-label song-weight">
-      <SettingLabel id="setup-weight" label="Quality vs. popularity">
-        This mix ranks songs for smaller brackets and seeds the matchups. If you
-        enter every song, it only changes the seeding. Quality uses Rate Your
-        Music scores where available.
-      </SettingLabel>
-      <output
-        htmlFor="setup-weight"
-        className="song-weight-summary"
-        aria-live="off"
-      >
-        <span>{quality}% quality</span>
-        <span>{value}% popularity</span>
-      </output>
-      <div className="song-weight-track">
-        <span
-          className="song-weight-tooltip"
-          aria-hidden="true"
-          style={{ left: `clamp(80px, ${value}%, calc(100% - 80px))` }}
-        >
-          {quality}% quality · {value}% popularity
-        </span>
-        <input
-          id="setup-weight"
-          type="range"
-          min={0}
-          max={100}
-          step={1}
-          value={value}
-          aria-valuetext={`${quality}% quality, ${value}% popularity`}
-          onChange={(event) => onChange(Number(event.target.value))}
-        />
-        <div className="song-weight-ticks" aria-hidden="true">
-          {[0, 25, 50, 75, 100].map((mark) => (
-            <span key={mark}>{mark}</span>
-          ))}
-        </div>
-      </div>
-      <div className="range-ends">
-        <span>All quality</span>
-        <span>All popularity</span>
-      </div>
-    </div>
-  );
-}
-
-function SettingLabel({
-  id,
-  label,
-  children,
-}: {
-  id: string;
-  label: string;
-  children: string;
-}) {
-  const tooltipId = useId();
-  const [showHelp, setShowHelp] = useState(false);
-  return (
-    <span className="setting-label">
-      <label htmlFor={id}>{label}</label>
-      <span
-        className="setting-help"
-        onPointerEnter={(event) => {
-          if (event.pointerType === "mouse") setShowHelp(true);
-        }}
-        onPointerLeave={(event) => {
-          if (event.pointerType === "mouse") setShowHelp(false);
-        }}
-      >
-        <button
-          type="button"
-          aria-label={`About ${label}`}
-          aria-describedby={tooltipId}
-          onFocus={() => setShowHelp(true)}
-          onBlur={() => setShowHelp(false)}
-          onClick={() => setShowHelp(true)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setShowHelp(false);
-          }}
-        >
-          <Info size={15} aria-hidden="true" />
-        </button>
-        <span role="tooltip" id={tooltipId} hidden={!showHelp}>
-          {children}
-        </span>
-      </span>
-    </span>
-  );
-}
 const featuredSleeves = [
   "fleetwood-mac-rumours",
   "outkast-stankonia",
@@ -3325,22 +3225,6 @@ type ImageMode = ResultView | "top8";
 type ImageShare = { mode: ImageMode } & (
   { image: Blob } | { run: Run; theme?: ResultTheme }
 );
-
-function imageModes(count: number): ImageMode[] {
-  return [
-    "full",
-    ...(count > 16 ? ["top" as const] : []),
-    ...(count > 8 ? ["top8" as const] : []),
-  ];
-}
-
-function imageShareLabel(mode: ImageMode) {
-  return mode === "top8"
-    ? "Final 8 image"
-    : mode === "top"
-      ? "Final 16 image"
-      : "full result image";
-}
 
 async function shareResultImage(result: ImageShare) {
   const png =
@@ -3490,828 +3374,6 @@ function ShareDialog({
           </p>
         )}
       </section>
-    </div>
-  );
-}
-const streamCountFormat = new Intl.NumberFormat(undefined, {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-
-function SongScores({
-  song,
-  streamCount,
-}: {
-  song: Song;
-  streamCount?: number;
-}) {
-  const streams =
-    streamCount ?? song.streamCount ?? song.popularitySource?.streams;
-  const hasStreams =
-    typeof streams === "number" &&
-    Number.isSafeInteger(streams) &&
-    streams >= 0;
-  return (
-    <div className="song-scores">
-      <span>
-        Quality <strong>{(song.quality / 10).toFixed(1)}/10</strong>
-      </span>
-      <span>
-        Popularity <strong>{Math.round(song.popularity)}/100</strong>{" "}
-        {hasStreams && (
-          <em title={`${streams.toLocaleString()} Spotify streams`}>
-            ({streamCountFormat.format(streams)} streams)
-          </em>
-        )}
-      </span>
-    </div>
-  );
-}
-
-function Cover({ song, albums }: { song: Song; albums: Album[] }) {
-  const album =
-    albums.find((a) => a.id === song.albumId) ||
-    albums.find((a) => song.albumIds.includes(a.id));
-  return (
-    <img
-      className="cover-thumb"
-      src={album?.cover || "/record.svg"}
-      alt=""
-      onError={(e) => {
-        e.currentTarget.onerror = null;
-        e.currentTarget.src = "/record.svg";
-      }}
-    />
-  );
-}
-function PageTitle({ title, text }: { title: string; text: string }) {
-  return (
-    <div className="page-intro compact">
-      <div>
-        <h1>{title}</h1>
-        <p>{text}</p>
-      </div>
-    </div>
-  );
-}
-function Empty({
-  title,
-  text,
-  action,
-  onAction,
-}: {
-  title: string;
-  text: string;
-  action: string;
-  onAction: () => void;
-}) {
-  return (
-    <div className="empty-state">
-      <Disc3 size={40} />
-      <h2>{title}</h2>
-      <p>{text}</p>
-      <button className="primary" onClick={onAction}>
-        {action}
-        <ArrowRight size={16} />
-      </button>
-    </div>
-  );
-}
-function HistoryCard({
-  entry,
-  onOpen,
-  onShare,
-  onSharePlayable,
-  onDelete,
-}: {
-  entry: HistoryEntry;
-  onOpen?: (mode: ResultView) => void;
-  onShare: (mode: ImageMode, image?: Blob) => void;
-  onSharePlayable?: () => void;
-  onDelete: () => void;
-}) {
-  const [url, setUrl] = useState(""),
-    [showTop, setTop] = useState(true);
-  const top = Boolean(entry.top && entry.entrantCount > 16 && showTop);
-  const image = top ? entry.top! : entry.full;
-  const defaultName = `${entry.artist} · ${entry.entrantCount} songs`;
-  const customName = entry.result
-    ? entry.result.definition.options.name.trim()
-    : entry.name === defaultName
-      ? ""
-      : entry.name.trim();
-  const title = customName || `${entry.artist} song bracket`;
-  const Thumbnail = onOpen ? "button" : "div";
-  useEffect(() => {
-    const src = URL.createObjectURL(image);
-    setUrl(src);
-    return () => URL.revokeObjectURL(src);
-  }, [image]);
-  return (
-    <article className="history-card">
-      <Thumbnail
-        className="history-image"
-        onClick={onOpen ? () => onOpen(top ? "top" : "full") : undefined}
-      >
-        <img
-          src={url || undefined}
-          alt={`${title} ${top ? "Final 16" : "full bracket"} result`}
-        />
-      </Thumbnail>
-      <div className="history-description">
-        <div>
-          <h2>{title}</h2>
-          {entry.winner && (
-            <p className="history-winner">
-              <Trophy size={14} /> {entry.winner}
-            </p>
-          )}
-          <p>
-            {customName && customName !== entry.artist
-              ? `${entry.artist} · `
-              : ""}
-            {entry.entrantCount} songs ·{" "}
-            {new Date(entry.completedAt).toLocaleDateString(undefined, {
-              dateStyle: "medium",
-            })}
-          </p>
-        </div>
-        <button
-          className="icon-button"
-          aria-label="Delete result"
-          onClick={onDelete}
-        >
-          <Trash2 size={16} />
-        </button>
-      </div>
-      <div className="history-actions">
-        {onSharePlayable && (
-          <button
-            className="secondary playable-share"
-            onClick={onSharePlayable}
-          >
-            <Play size={15} /> Share playable bracket
-          </button>
-        )}
-        {onOpen && (
-          <button
-            className="text-button"
-            onClick={() => onOpen(top ? "top" : "full")}
-          >
-            Open result
-          </button>
-        )}
-        {entry.top && entry.entrantCount > 16 && (
-          <button className="text-button" onClick={() => setTop(!top)}>
-            {top ? "Preview full bracket" : "Preview Final 16"}
-          </button>
-        )}
-        {imageModes(entry.entrantCount)
-          .filter(
-            (mode) =>
-              mode === "full" ||
-              (mode === "top"
-                ? entry.top || entry.result
-                : entry.top8 || entry.result),
-          )
-          .map((mode) => (
-            <button
-              key={mode}
-              className="secondary result-share"
-              onClick={() =>
-                onShare(
-                  mode,
-                  mode === "top8"
-                    ? entry.top8
-                    : mode === "top"
-                      ? entry.top
-                      : entry.full,
-                )
-              }
-            >
-              <Link2 size={14} /> Share {imageShareLabel(mode)}
-            </button>
-          ))}
-        <button
-          className="text-button"
-          onClick={() =>
-            download(
-              image,
-              `${entry.artist}-${top ? "final-16" : "full-bracket"}.png`,
-            )
-          }
-        >
-          <Download size={14} /> Download PNG
-        </button>
-      </div>
-    </article>
-  );
-}
-function resultModes(run: Run): ResultView[] {
-  return run.definition.songs.length > 16 ? ["full", "top"] : ["full"];
-}
-
-type ResultTheme = Parameters<typeof exportBracket>[2];
-
-function SharedResultImage({
-  result,
-  theme,
-  status,
-}: {
-  result?: { run: Run; mode: ResultView };
-  theme: ResultTheme;
-  status: string;
-}) {
-  const [image, setImage] = useState("");
-  const [failed, setFailed] = useState(false);
-  const mode =
-    result?.mode === "top" && resultModes(result.run).includes("top")
-      ? "top"
-      : "full";
-  useEffect(() => {
-    setImage("");
-    setFailed(false);
-    if (!result) return;
-    let cancelled = false;
-    let url = "";
-    exportBracket(result.run, mode, theme)
-      .then((blob) => {
-        if (cancelled) return;
-        url = URL.createObjectURL(blob);
-        setImage(url);
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
-      });
-    return () => {
-      cancelled = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [result, mode, theme]);
-  const label = mode === "top" ? "Final 16" : "Full bracket";
-  return (
-    <main className="shared-result-image">
-      {image ? (
-        <>
-          <a
-            className="secondary result-share"
-            href={image}
-            download={mode === "top" ? "final-16.png" : "full-bracket.png"}
-          >
-            <Download size={15} /> Download PNG
-          </a>
-          <img
-            src={image}
-            alt={`${label} results for ${result?.run.definition.options.name || result?.run.definition.artist.name}`}
-          />
-        </>
-      ) : (
-        <p role="status">
-          {failed
-            ? "The result image could not be generated. Reload to try again."
-            : status}
-        </p>
-      )}
-    </main>
-  );
-}
-
-function freezeResult(run: Run, sources: Record<string, SourceOverride>) {
-  return {
-    ...run,
-    definition: challengeSnapshot(run.definition, {
-      ...run.definition.sharedSources,
-      ...sources,
-    }),
-  };
-}
-
-function championSong(run: Run) {
-  const winner = outcomes(run)[run.definition.matches.at(-1)!.id];
-  return run.definition.songs.find((song) => song.id === winner);
-}
-
-function ResultSong({
-  run,
-  song,
-  artistName,
-  source,
-  volume,
-}: {
-  run?: Run;
-  song?: Song;
-  artistName?: string;
-  source?: SourceOverride;
-  volume: number;
-}) {
-  const [active, setActive] = useState(false);
-  if (!song) return null;
-  return (
-    <div className="result-song-player">
-      <SongPlayer
-        song={song}
-        artistName={artistName ?? (run ? songArtist(run.definition, song) : "")}
-        source={{ ...run?.definition.sharedSources?.[song.id], ...source }}
-        volume={volume}
-        active={active}
-        onActivate={() => setActive(true)}
-      />
-    </div>
-  );
-}
-
-function ListenDialog({
-  run,
-  song,
-  artistName,
-  source,
-  volume,
-  onClose,
-}: {
-  run?: Run;
-  song: Song;
-  artistName?: string;
-  source?: SourceOverride;
-  volume: number;
-  onClose: () => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className="bracket-prompt result-listen-dialog"
-      aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div className="result-listen-content">
-        <div className="share-heading">
-          <h2 id={titleId}>{song.title}</h2>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Close player"
-            onClick={onClose}
-          >
-            <X size={22} />
-          </button>
-        </div>
-        <ResultSong
-          key={song.id}
-          run={run}
-          song={
-            run?.definition.songs.find((item) => item.id === song.id) ?? song
-          }
-          artistName={artistName}
-          source={source}
-          volume={volume}
-        />
-      </div>
-    </dialog>
-  );
-}
-
-function ResultDialog({
-  result,
-  status,
-  covered,
-  theme,
-  onClose,
-  onMode,
-  onShare,
-  onListen,
-}: {
-  result?: { run: Run; mode: ResultView; shared?: boolean };
-  status: string;
-  covered: boolean;
-  theme: Parameters<typeof exportBracket>[2];
-  onClose: () => void;
-  onMode: (mode: ResultView) => void;
-  onShare?: (result: { run: Run; mode: ResultView }) => void;
-  onListen: (run: Run, song: Song) => void;
-}) {
-  useDialogFocus(!covered, ".finished-result-dialog", onClose);
-  const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState("");
-  const run = result?.run;
-  const mode =
-    result?.mode === "top" && run && resultModes(run).includes("top")
-      ? "top"
-      : "full";
-  return (
-    <div className="dialog-backdrop">
-      <section
-        className="bracket-prompt finished-result-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="finished-result-heading"
-      >
-        <div className="share-heading">
-          <h2 id="finished-result-heading">
-            {run
-              ? run.definition.options.name || run.definition.artist.name
-              : "Bracket result"}
-          </h2>
-          <button
-            className="icon-button"
-            aria-label="Close result"
-            onClick={onClose}
-          >
-            <X size={22} />
-          </button>
-        </div>
-        {status && <p role="status">{status}</p>}
-        {run && (
-          <>
-            <p className="result-champion">
-              <Trophy size={17} /> Winner · {championSong(run)?.title}
-            </p>
-            <div className="inline finished-result-actions">
-              {resultModes(run).length > 1 &&
-                resultModes(run).map((view) => (
-                  <button
-                    className={view === mode ? "primary" : "secondary"}
-                    key={view}
-                    aria-pressed={view === mode}
-                    onClick={() => onMode(view)}
-                  >
-                    {view === "top" ? "Final 16" : "Full bracket"}
-                  </button>
-                ))}
-              {onShare && (
-                <button
-                  className="secondary result-share"
-                  onClick={() => onShare({ run, mode })}
-                >
-                  <Link2 size={15} /> Share result image
-                </button>
-              )}
-              <button
-                className="secondary"
-                disabled={exporting}
-                onClick={async () => {
-                  setError("");
-                  setExporting(true);
-                  try {
-                    download(
-                      await exportBracket(run, mode, theme),
-                      mode === "top" ? "final-16.png" : "full-bracket.png",
-                    );
-                  } catch {
-                    setError("The image couldn't be exported. Try again.");
-                  } finally {
-                    setExporting(false);
-                  }
-                }}
-              >
-                <Download size={15} />{" "}
-                {exporting ? "Exporting…" : "Download PNG"}
-              </button>
-            </div>
-            {error && <p role="alert">{error}</p>}
-            <BracketTree
-              run={run}
-              mode={mode}
-              onListen={(song) => onListen(run, song)}
-            />
-          </>
-        )}
-      </section>
-    </div>
-  );
-}
-
-function BracketTree({
-  run,
-  mode = "full",
-  onListen,
-}: {
-  run: Run;
-  mode?: ResultView;
-  onListen?: (song: Song) => void;
-}) {
-  const won = outcomes(run),
-    current = currentMatch(run);
-  const [zoom, setZoom] = useState(1);
-  const tree = useRef<HTMLDivElement>(null);
-  const [paths, setPaths] = useState<string[]>([]);
-  useLayoutEffect(() => {
-    const el = tree.current;
-    if (!el) return;
-    const redraw = () => {
-      const root = el.getBoundingClientRect();
-      const result: string[] = [];
-      for (const node of el.querySelectorAll<HTMLElement>("[data-from]")) {
-        const from = node.dataset.from;
-        const source = [
-          ...el.querySelectorAll<HTMLElement>("[data-match]"),
-        ].find((n) => n.dataset.match === from);
-        if (!source) continue;
-        const a = source.getBoundingClientRect(),
-          b = node.getBoundingClientRect();
-        const x1 = (a.right - root.left) / zoom,
-          y1 = (a.top + a.height / 2 - root.top) / zoom,
-          x2 = (b.left - root.left) / zoom,
-          y2 = (b.top + b.height / 2 - root.top) / zoom;
-        result.push(
-          "M " +
-            x1 +
-            " " +
-            y1 +
-            " H " +
-            (x1 + x2) / 2 +
-            " V " +
-            y2 +
-            " H " +
-            x2,
-        );
-      }
-      setPaths(result);
-    };
-    redraw();
-    const observer = new ResizeObserver(redraw);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [run, zoom, mode]);
-  const allRounds = [...new Set(run.definition.matches.map((m) => m.round))];
-  const rounds =
-    mode === "top"
-      ? allRounds.filter(
-          (round) =>
-            run.definition.matches
-              .filter((m) => m.round === round)
-              .reduce((count, match) => count + match.slots.length, 0) <= 16,
-        )
-      : allRounds;
-  return (
-    <>
-      <label className="zoom-control">
-        Zoom{" "}
-        <input
-          type="range"
-          min="40"
-          max="120"
-          value={zoom * 100}
-          onChange={(e) => setZoom(+e.target.value / 100)}
-        />
-        <span>{Math.round(zoom * 100)}%</span>
-      </label>
-      <div className="bracket-scroll">
-        <div className="bracket-tree" ref={tree} style={{ zoom }}>
-          <svg
-            className="tree-connectors"
-            width="100%"
-            height="100%"
-            aria-hidden="true"
-          >
-            {paths.map((d, i) => (
-              <path
-                key={i}
-                d={d}
-                fill="none"
-                stroke="var(--line)"
-                strokeWidth="1"
-              />
-            ))}
-          </svg>
-          {rounds.map((r) => (
-            <div className="bracket-round" key={r}>
-              <h3>{roundTitle(r, allRounds.length)}</h3>
-              <div className="round-matches">
-                {run.definition.matches
-                  .filter((m) => m.round === r)
-                  .map((m) => (
-                    <div
-                      className={`tree-match ${current?.id === m.id ? "tree-current" : ""} ${won[m.id] ? "tree-complete" : ""}`}
-                      key={m.id}
-                      data-match={m.id}
-                    >
-                      <small>
-                        {m.slots.length === 1
-                          ? "Bye"
-                          : `${m.slots.length} songs`}
-                        {current?.id === m.id ? " · You are here" : ""}
-                      </small>
-                      {m.slots.map((slot, i) => {
-                        const id =
-                          "songId" in slot ? slot.songId : won[slot.matchId];
-                        const song = run.definition.songs.find(
-                          (s) => s.id === id,
-                        );
-                        return (
-                          <div
-                            key={i}
-                            data-from={
-                              "matchId" in slot ? slot.matchId : undefined
-                            }
-                            className={
-                              won[m.id] === id && id ? "tree-winner" : ""
-                            }
-                          >
-                            {song ? (
-                              <>
-                                <Cover
-                                  song={song}
-                                  albums={run.definition.albums}
-                                />
-                                <span>
-                                  {onListen ? (
-                                    <button
-                                      className="tree-listen"
-                                      onClick={() => onListen(song)}
-                                      aria-label={`Listen to ${song.title}`}
-                                    >
-                                      <Play size={12} /> {song.title}
-                                    </button>
-                                  ) : (
-                                    song.title
-                                  )}
-                                  {run.definition.artists && (
-                                    <small className="tree-artist">
-                                      {songArtist(run.definition, song)}
-                                    </small>
-                                  )}
-                                </span>
-                                {won[m.id] === id && <Check size={13} />}
-                              </>
-                            ) : (
-                              <span className="tbd">
-                                Winner of{" "}
-                                {("matchId" in slot ? slot.matchId : "")
-                                  .replace("r", "round ")
-                                  .replace("-m", ", match ")}{" "}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </>
-  );
-}
-function SourceEditor({
-  song,
-  source,
-  onClose,
-  onSave,
-}: {
-  song: Song;
-  source: SourceOverride;
-  onClose: () => void;
-  onSave: (
-    value: SourceOverride,
-    quality: number,
-    popularity: number,
-  ) => Promise<void>;
-}) {
-  const [primary, setPrimary] = useState(
-      source.primary || song.youtubeId || "",
-    ),
-    [backup, setBackup] = useState(source.backup || song.backupYoutubeId || ""),
-    [start, setStart] = useState(source.start || 0),
-    [quality, setQuality] = useState(song.quality),
-    [popularity, setPopularity] = useState(song.popularity),
-    [error, setError] = useState("");
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector("input")?.focus();
-    const handle = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      if (e.key === "Tab") {
-        const els = ref.current?.querySelectorAll<HTMLElement>("button,input");
-        if (!els?.length) return;
-        const first = els[0],
-          last = els[els.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    window.addEventListener("keydown", handle);
-    return () => window.removeEventListener("keydown", handle);
-  }, []);
-  return (
-    <div className="dialog-backdrop">
-      <div
-        className="source-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Edit ${song.title}`}
-        ref={ref}
-      >
-        <div className="dialog-header">
-          <h2>{song.title}</h2>
-          <button
-            className="icon-button"
-            onClick={onClose}
-            aria-label="Close song details"
-          >
-            <X size={22} />
-          </button>
-        </div>
-        <p>
-          Video edits are saved in this browser. Paste a full YouTube link for
-          either video.
-        </p>
-        <label className="field">
-          YouTube link or video ID
-          <input
-            inputMode="url"
-            value={primary}
-            onChange={(e) => setPrimary(e.target.value)}
-            placeholder="https://www.youtube.com/watch?v=…"
-          />
-        </label>
-        <label className="field">
-          Backup YouTube link or video ID <small>optional</small>
-          <input
-            inputMode="url"
-            value={backup}
-            onChange={(e) => setBackup(e.target.value)}
-            placeholder="Only used if the primary fails"
-          />
-        </label>
-        <label className="field">
-          Preview starts at (seconds)
-          <input
-            type="number"
-            min="0"
-            max="36000"
-            value={start}
-            onChange={(e) => setStart(Math.max(0, +e.target.value))}
-          />
-        </label>
-        <div className="fields-pair">
-          <label className="field">
-            Quality / 100
-            <input
-              type="number"
-              min="0"
-              max="100"
-              value={quality}
-              onChange={(e) =>
-                setQuality(Math.min(100, Math.max(0, +e.target.value)))
-              }
-            />
-          </label>
-          <label className="field">
-            Popularity / 100
-            <input
-              type="number"
-              min="0"
-              max="100"
-              value={popularity}
-              onChange={(e) =>
-                setPopularity(Math.min(100, Math.max(0, +e.target.value)))
-              }
-            />
-          </label>
-        </div>
-        <p className="field-note">
-          Score source: {song.scoreSource}. Score edits affect new brackets
-          only.
-        </p>
-        {error && (
-          <p role="alert" className="form-error">
-            {error}
-          </p>
-        )}
-        <button
-          className="primary wide"
-          onClick={() => {
-            const p = parseVideo(primary),
-              b = parseVideo(backup);
-            if ((primary.trim() && !p) || (backup.trim() && !b)) {
-              setError(
-                "Paste a valid YouTube video link or 11-character video ID.",
-              );
-              return;
-            }
-            void onSave({ primary: p, backup: b, start }, quality, popularity);
-          }}
-        >
-          Save song details <Check size={16} />
-        </button>
-      </div>
     </div>
   );
 }

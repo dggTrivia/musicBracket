@@ -74,7 +74,7 @@ export function normalizeTitle(value) {
 }
 const artistAlias = (id) =>
   id === "beatles" ? "the-beatles" : id === "kanye" ? "kanye-west" : id;
-const minimumRatingCount = 15;
+export const minimumRatingCount = 20;
 export function applyRatings(catalog, data) {
   const q = new Map(),
     p = new Map();

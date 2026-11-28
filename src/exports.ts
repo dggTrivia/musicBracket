@@ -42,6 +42,15 @@ export async function renderHistoryEntry(
     run.definition.songs.length > 8
       ? await exportBracket(run, "top", theme, 8)
       : undefined;
+  const image = await createImageBitmap(top8 ?? top ?? full);
+  const canvas = document.createElement("canvas");
+  canvas.width = 420;
+  canvas.height = Math.round((image.height * 420) / image.width);
+  canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  const thumbnail = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, "image/webp", 0.75),
+  );
   const won = outcomes(run),
     winner = run.definition.songs.find(
       (s) => s.id === won[run.definition.matches.at(-1)!.id],
@@ -56,6 +65,7 @@ export async function renderHistoryEntry(
     completedAt: new Date().toISOString(),
     entrantCount: run.definition.songs.length,
     full,
+    thumbnail: thumbnail ?? undefined,
     top,
     top8,
     imageTheme: theme,

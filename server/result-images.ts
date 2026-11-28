@@ -4,12 +4,30 @@ interface ImageStatement {
   all<T>(): Promise<{ results: T[] }>;
 }
 export interface ImageEnvironment {
+  RESULT_IMAGES?: {
+    put(
+      key: string,
+      data: Uint8Array,
+      options: {
+        httpMetadata: { contentType: string };
+        customMetadata: Record<string, string>;
+      },
+    ): Promise<unknown>;
+    get(
+      key: string,
+    ): Promise<{
+      body: ReadableStream;
+      customMetadata?: Record<string, string>;
+    } | null>;
+    delete(key: string): Promise<void>;
+  };
   BRACKETS: {
     prepare(sql: string): ImageStatement;
     batch(statements: ImageStatement[]): Promise<unknown>;
   };
 }
 
+export const imageRetentionMs = 30 * 86400000;
 const chunkBytes = 192 * 1024;
 const maxBytes = 8 * 1024 * 1024;
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -70,7 +88,27 @@ export async function createResultImage(
         .prepare("SELECT id FROM shared_brackets WHERE id = ?")
         .bind(key)
         .first();
-    if (await saved()) return Response.json({ id });
+    const existing = await db
+      .prepare("SELECT created_at FROM shared_brackets WHERE id = ?")
+      .bind(key)
+      .first<{ created_at: number }>();
+    if (existing && existing.created_at + imageRetentionMs > Date.now()) {
+      if (env.RESULT_IMAGES)
+        await env.RESULT_IMAGES.put(key, bytes, {
+          httpMetadata: { contentType: "image/png" },
+          customMetadata: {
+            expiresAt: String(existing.created_at + imageRetentionMs),
+          },
+        });
+      return Response.json({ id });
+    }
+    if (existing) {
+      await db.batch([
+        db
+          .prepare("DELETE FROM shared_brackets WHERE id >= ? AND id < ?")
+          .bind(key, key + ";"),
+      ]);
+    }
 
     const now = Date.now();
     const writes = [
@@ -83,6 +121,16 @@ export async function createResultImage(
         )
         .bind(key, String(size), now, now - 86400000),
     ];
+    if (env.RESULT_IMAGES) {
+      await db.batch(writes);
+      if (!(await saved()))
+        return error("The daily image sharing limit has been reached.", 429);
+      await env.RESULT_IMAGES.put(key, bytes, {
+        httpMetadata: { contentType: "image/png" },
+        customMetadata: { expiresAt: String(now + imageRetentionMs) },
+      });
+      return Response.json({ id }, { status: 201 });
+    }
     // The manifest and chunks commit atomically on the existing D1 binding.
     for (let start = 0; start < size; start += chunkBytes) {
       const chunk = bytes.subarray(start, start + chunkBytes);
@@ -126,6 +174,42 @@ export async function loadResultImage(
     return error("Image sharing is temporarily unavailable.", 503);
   try {
     const key = "image:" + id;
+    const cache =
+      typeof caches === "undefined"
+        ? undefined
+        : (caches as CacheStorage & { default?: Cache }).default;
+    const hit = await cache?.match(request);
+    if (hit) return hit;
+    const manifest = await env.BRACKETS.prepare(
+      "SELECT created_at FROM shared_brackets WHERE id = ?",
+    )
+      .bind(key)
+      .first<{ created_at: number }>();
+    if (!manifest) return error("This result image could not be found.", 404);
+    const expiresAt = manifest.created_at + imageRetentionMs;
+    if (Date.now() >= expiresAt) {
+      await env.RESULT_IMAGES?.delete(key);
+      await env.BRACKETS.batch([
+        env.BRACKETS.prepare(
+          "DELETE FROM shared_brackets WHERE id >= ? AND id < ?",
+        ).bind(key, key + ";"),
+      ]);
+      return error("This result image expired after 30 days.", 410);
+    }
+    const responseHeaders = {
+      "Content-Type": "image/png",
+      "Cache-Control":
+        "public, max-age=" +
+        Math.min(86400, Math.floor((expiresAt - Date.now()) / 1000)),
+      "Content-Disposition": 'inline; filename="musicbracket-result.png"',
+      "X-Content-Type-Options": "nosniff",
+    };
+    const object = await env.RESULT_IMAGES?.get(key);
+    if (object) {
+      const response = new Response(object.body, { headers: responseHeaders });
+      await cache?.put(request, response.clone());
+      return response;
+    }
     const { results } = await env.BRACKETS.prepare(
       "SELECT payload FROM shared_brackets WHERE id >= ? AND id < ? ORDER BY id",
     )
@@ -148,14 +232,9 @@ export async function loadResultImage(
         bytes[offset++] = binary.charCodeAt(i);
     }
     if (offset !== size) throw Error("Incomplete stored image");
-    return new Response(bytes, {
-      headers: {
-        "Content-Type": "image/png",
-        "Cache-Control": "public, max-age=31536000, immutable",
-        "Content-Disposition": 'inline; filename="musicbracket-result.png"',
-        "X-Content-Type-Options": "nosniff",
-      },
-    });
+    const response = new Response(bytes, { headers: responseHeaders });
+    await cache?.put(request, response.clone());
+    return response;
   } catch {
     return error(
       "This result image could not be loaded. Please try again.",

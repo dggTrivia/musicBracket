@@ -58,7 +58,7 @@ test("ranking weight changes capped fields and seeding while keeping the old def
   }));
   const field = (popularityWeight?: number) =>
     selectEntrants(
-      { ...options, size: 2, popularityWeight },
+      { ...options, size: 2, randomness: 0, popularityWeight },
       tracks,
     ).entrants.map((song) => song.id);
   assert.deepEqual(field(0), ["s0", "s1"]);
@@ -215,4 +215,28 @@ test("dormant chat vote window rejects stale votes, deduplicates voters, permits
     w.accept({ matchId: "other", songId: "a", voterId: "v", receivedAt: 130 }),
     false,
   );
+});
+
+test("shuffle varies the selected field reproducibly and verified filtering excludes estimates", () => {
+  const pool = songs(70).map((song, i) => ({
+    ...song,
+    quality: 75 + (i % 8),
+    popularity: 75 + (i % 8),
+    qualityEstimated: i % 2 === 0,
+    scoreSource: i % 2 === 0 ? "Quality: initial estimate" : "RYM 4.0/5",
+  }));
+  const selected = (seed: number, randomness: number) =>
+    selectEntrants(
+      { ...options, size: 16, seed, randomness },
+      pool,
+    ).entrants.map((s) => s.id);
+  assert.deepEqual(selected(1, 90), selected(1, 90));
+  assert.notDeepEqual(selected(1, 90), selected(2, 90));
+  assert.deepEqual(selected(1, 0), selected(2, 0));
+  const filtered = selectEntrants(
+    { ...options, verifiedQualityOnly: true },
+    pool,
+  ).entrants;
+  assert.ok(filtered.length > 0);
+  assert.ok(filtered.every((s) => !s.qualityEstimated));
 });

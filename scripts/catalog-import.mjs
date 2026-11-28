@@ -357,7 +357,7 @@ function addSong(track, album, artistIds) {
     ? Math.round(track.trackTimeMillis / 1000)
     : track.duration;
   const trackKind = kind(title, artistIds[0]);
-  const quality = trackKind === "song" ? 70 : 45;
+  const quality = trackKind === "song" ? 65 : 45;
   const song = {
     id: `${key.split(":")[0]}-${artistIds.includes("playboi-carti") && normalizeTitle(title) === "atmeh" ? "at-meh" : slug(title)}`,
     title,
@@ -371,7 +371,7 @@ function addSong(track, album, artistIds) {
     scoreSource: "Quality: initial estimate · Popularity: initial estimate",
     qualitySource: {
       provider: "Initial estimate",
-      note: "Neutral 70/100 prior until a verified song rating is available.",
+      note: `Initial ${quality}/100 estimate until a verified song rating is available.`,
     },
     appleTrackId: track.trackId,
     sourceUrl: track.trackViewUrl || album.sourceUrl,

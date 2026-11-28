@@ -104,3 +104,19 @@ For Workers: install Cloudflare's `cf` development dependency when enabling depl
 For future cross-device saves, apply `migrations/0001_catalog.sql` to a separate D1 database, use R2 for the two history PNGs, add authenticated ownership checks, and replace the storage adapter without changing the tournament engine. `node scripts/catalog-sql.mjs` writes a catalog seed migration to `tmp/`. The shared bracket endpoint contains public replay snapshots only. Personal active runs and history stay in IndexedDB.
 
 `src/chat.ts` is a dormant, tested voting boundary: transport contract, match-scoped deadline checking and one vote per user. `CHAT_VOTING_ENABLED` is false; no chat connection is opened. Enabling it later needs a provider transport, server-authoritative deadlines, identity, anti-replay checks and authenticated session ownership.
+
+## Shared result image storage
+
+Bind an R2 bucket as RESULT_IMAGES on the Pages project. New PNGs then go to R2 while D1 keeps the ID, upload time and rate-limit manifest. Existing D1 image links remain readable. The unconfigured deployment keeps using the D1 compatibility path.
+
+Apply docs/result-images-lifecycle.json to that bucket to expire objects after 30 days. Configure a scheduled Worker using server/cleanup-result-images.ts, the same BRACKETS and RESULT_IMAGES bindings, and an hourly trigger. Each invocation removes up to 100 expired manifests and their legacy D1 chunks. The image endpoint also expires individual links on access. The endpoint enforces link expiration even if lifecycle cleanup is delayed.
+
+Image responses use the edge cache for up to one day, bounded by the remaining lifetime. Playable replay links retain their existing lifetime.
+
+## Offline RYM imports
+
+Run Python with scripts/import-saved-rym.py followed by a catalog artist ID and one or more paths to manually saved HTML files. Then run node scripts/import-rym-charts.mjs tmp/saved-rym-charts --fill-missing followed by the same artist ID.
+
+The parser makes no network requests. Chart ranks identify pages. Its report lists duplicates, missing pages and rows with fewer than 20 ratings. Existing verified scores stay in place when importing with --fill-missing. Review unresolved tracks through the library's verified/estimated coverage counts.
+
+History schema version 2 adds summaries with small thumbnails. A one-time upgrade builds summaries for older saves. Full PNGs load only for cards near the viewport.

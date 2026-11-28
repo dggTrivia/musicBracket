@@ -21,6 +21,7 @@ export interface Song {
   duration?: number;
   kind: "song" | "skit" | "interlude";
   quality: number;
+  qualityEstimated?: boolean;
   popularity: number;
   streamCount?: number;
   popularitySource?: { streams?: number };
@@ -40,6 +41,7 @@ export interface BracketOptions {
   artistAlbums?: Record<string, string[]>;
   albumIds: string[];
   includeInterludes: boolean;
+  verifiedQualityOnly?: boolean;
   startAt40?: boolean;
   size: number;
   first: number;
@@ -91,6 +93,8 @@ export interface HistoryEntry {
   completedAt: string;
   entrantCount: number;
   full: Blob;
+  thumbnail?: Blob;
+  summary?: boolean;
   top?: Blob;
   top8?: Blob;
   result?: Run;

@@ -66,6 +66,7 @@ const playableCatalog = {
       duration,
       kind,
       quality,
+      qualitySource,
       popularity,
       popularitySource,
       scoreSource,
@@ -80,6 +81,8 @@ const playableCatalog = {
       duration,
       kind,
       quality,
+      qualityEstimated:
+        qualitySource?.provider === "Initial estimate" || undefined,
       popularity,
       streamCount:
         Number.isSafeInteger(popularitySource?.streams) &&
