@@ -20,7 +20,7 @@ import {
   type LocalSource,
 } from "./catalogStore";
 import { CollectionBrowser } from "./components/CollectionBrowser";
-import { Star, Eye, EyeOff, Flag } from "lucide-react";
+import { Star, Eye, EyeOff, Flag, Newspaper } from "lucide-react";
 import {
   bracketStages,
   bracketDecisionCount,
@@ -270,7 +270,14 @@ const emptyOptions: BracketOptions = {
   seed: Math.floor(Math.random() * 2 ** 31),
 };
 type View =
-  "home" | "new" | "game" | "active" | "history" | "library" | "settings";
+  | "home"
+  | "new"
+  | "game"
+  | "active"
+  | "history"
+  | "library"
+  | "settings"
+  | "patches";
 const menuGuard = { musicBracketMenuGuard: true };
 function historyReplaceWithoutHash() {
   const url = new URL(location.href);
@@ -952,7 +959,7 @@ export default function App() {
         <button onClick={() => location.reload()}>Try again</button>
       </div>
     );
-  if ((!catalog && view !== "home") || !loaded)
+  if ((!catalog && view !== "home" && view !== "patches") || !loaded)
     return (
       <div className="load-state">
         <Disc3 className="loading-disc" size={44} />
@@ -1332,6 +1339,7 @@ export default function App() {
     { id: "history", label: "History", icon: History, count: history.length },
     { id: "library", label: "Music library", icon: Library },
     { id: "settings", label: "Settings", icon: SettingsIcon },
+    { id: "patches", label: "Patch notes", icon: Newspaper },
   ];
   const previousCompletion =
     friend && incoming
@@ -2900,6 +2908,33 @@ export default function App() {
               onReport={toggleReport}
             />
           )}
+          {view === "patches" && (
+            <section className="patch-notes">
+              <button className="patch-link" onClick={requestHome}>
+                ← Main menu
+              </button>
+              <h1>Patch notes</h1>
+              {releases.map(({ date, title, changes }) => (
+                <article key={date}>
+                  <time dateTime={date}>
+                    {new Date(date + "T12:00:00").toLocaleDateString("en-GB", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    })}
+                  </time>
+                  <div>
+                    <h2>{title}</h2>
+                    {changes.map(([label, description]) => (
+                      <p key={label}>
+                        <strong>{label}</strong> {description}
+                      </p>
+                    ))}
+                  </div>
+                </article>
+              ))}
+            </section>
+          )}
           {view === "settings" && (
             <>
               <PageTitle
@@ -3415,6 +3450,48 @@ const featuredSleeves = [
   "olivia-rodrigo-sour",
   "daft-punk-discovery",
 ];
+const releases = [
+  {
+    date: "2026-12-30",
+    title: "Party mode and new ways to play",
+    changes: [
+      [
+        "Host a party.",
+        "Start a bracket and share the invite link or six-character room code. Everyone sees the same matchup and controls their own playback. Each guest votes once per matchup. The host sees the tally and decides who advances.",
+      ],
+      [
+        "Try a different format.",
+        "Album bracket gives each album one song to compete with. In Second chance, a song needs two losses to be eliminated.",
+      ],
+      [
+        "Listen blind.",
+        "Blind mode hides the names and artwork until you pick. YouTube may still show track details.",
+      ],
+      [
+        "Compare picks.",
+        "Share a comparison from History or the winner screen. After your friend plays, they can see where you agreed on identical matchups.",
+      ],
+      [
+        "Explore your collection.",
+        "Star favorite artists, flag broken videos and filter the library for missing data. History now shows your most successful albums and biggest upsets.",
+      ],
+    ],
+  },
+  {
+    date: "2026-11-28",
+    title: "Sharing and song scores",
+    changes: [
+      [
+        "Send a result or a challenge.",
+        "Share a full bracket image, a Top 16 or a Top 8 when available. Send a playable link to let friends make their own picks.",
+      ],
+      [
+        "See the scores.",
+        "Turn on song scores in Settings to see quality, popularity and available stream counts. A warning marks estimated quality scores.",
+      ],
+    ],
+  },
+];
 const mainMenuLinks = [
   { view: "active", label: "Active runs", icon: Play },
   { view: "history", label: "History", icon: History },
@@ -3520,6 +3597,11 @@ function MainMenu({
           </button>
         ))}
       </nav>
+      <button className="patch-link" onClick={() => onNavigate("patches")}>
+        <Newspaper size={16} aria-hidden="true" /> Patch notes
+        <span>{releases[0].title}</span>
+        <ArrowRight size={15} aria-hidden="true" />
+      </button>
     </div>
   );
 }

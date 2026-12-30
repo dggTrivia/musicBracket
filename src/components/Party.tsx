@@ -557,10 +557,10 @@ function LiveParty({ code, volume }: { code: string; volume: number }) {
               </strong>
               <p>
                 {state.host
-                  ? "Advance any entrant when voting is done."
+                  ? "Everyone listens independently. You decide who advances."
                   : state.vote
                     ? "Vote recorded. Waiting for the host."
-                    : "Listen and vote for your favorite."}
+                    : "You control your own playback. Vote once per matchup."}
               </p>
             </div>
           </header>
