@@ -132,6 +132,36 @@ test("party guests get one anonymous ballot per matchup and only the host advanc
     403,
   );
 
+  const cue = {
+    action: "playback",
+    revision: 0,
+    songId: first,
+    playing: true,
+    seconds: 12.5,
+  };
+  assert.equal((await room(cue, { voter })).status, 403);
+  for (const invalid of [
+    { songId: "unknown" },
+    { seconds: -1 },
+    { seconds: "1" },
+    { playing: 1 },
+  ])
+    assert.equal((await room({ ...cue, ...invalid }, { host })).status, 400);
+  assert.equal((await room(cue, { host })).status, 200);
+  const listener: PartyState = await (await room(undefined, { voter })).json();
+  assert.equal(listener.playback?.seconds, 12.5);
+  assert.equal(listener.playback?.playing, true);
+  assert.equal(listener.playback?.songId, first);
+  assert.ok(listener.serverTime >= listener.playback!.updatedAt);
+  assert.equal(
+    (
+      await room(
+        { ...cue, songId: second, playing: false, seconds: 40 },
+        { host },
+      )
+    ).status,
+    200,
+  );
   const firstVote = await room(
     { action: "vote", revision: 0, songId: first },
     { voter },
@@ -150,6 +180,9 @@ test("party guests get one anonymous ballot per matchup and only the host advanc
   );
   assert.equal(otherVote.status, 200);
   const hostView: PartyState = await (await room(undefined, { host })).json();
+  assert.equal(hostView.playback?.songId, second);
+  assert.equal(hostView.playback?.playing, false);
+  assert.equal(hostView.playback?.seconds, 40);
   assert.equal(hostView.host, true);
   assert.deepEqual(hostView.hostPicks, []);
   assert.deepEqual(hostView.votes, { [first]: 1, [second]: 1 });
@@ -161,6 +194,8 @@ test("party guests get one anonymous ballot per matchup and only the host advanc
   assert.equal(advance.status, 200);
   const next: PartyState = await advance.json();
   assert.equal(next.revision, 1);
+  assert.equal(next.playback, undefined);
+  assert.equal((await room(cue, { host })).status, 409);
   assert.equal(next.hostPicks?.[0].songId, first);
   assert.equal(next.match?.number, 2);
   assert.equal(

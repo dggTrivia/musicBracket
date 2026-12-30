@@ -9,6 +9,7 @@ import {
   Trophy,
 } from "lucide-react";
 import {
+  playbackTimeout,
   openPartyRoom,
   partyCodePattern,
   PartyRequestError,
@@ -20,6 +21,7 @@ import {
 import type {
   PartyHostSession,
   PartyMatchup,
+  PartyPlayback,
   PartySong,
   PartyState,
 } from "../party";
@@ -167,6 +169,7 @@ function useLiveParty(
   code: string,
   host: PartyHostSession | undefined,
   voter: string,
+  following: boolean,
 ) {
   const [state, setState] = useState<PartyState>();
   const [error, setError] = useState("");
@@ -194,6 +197,9 @@ function useLiveParty(
     (incoming: PartyState) => {
       if (stateRef.current && incoming.version < stateRef.current.version)
         return;
+      // Translate the server timestamp into this browser's clock.
+      if (incoming.playback)
+        incoming.playback.updatedAt += Date.now() - incoming.serverTime;
       const changed = stateRef.current?.version !== incoming.version;
       stateRef.current = incoming;
       if (changed && mounted.current) setState(incoming);
@@ -227,12 +233,13 @@ function useLiveParty(
     let terminal = false;
     const schedule = (delay: number) => {
       clearTimeout(timer);
-      if (!stopped && !terminal && !document.hidden)
+      if (!stopped && !terminal && (following || !document.hidden))
         timer = setTimeout(poll, delay);
     };
 
     async function poll() {
-      if (stopped || terminal || document.hidden || polling) return;
+      if (stopped || terminal || (document.hidden && !following) || polling)
+        return;
       if (actionPending.current) {
         schedule(1_000);
         return;
@@ -265,11 +272,21 @@ function useLiveParty(
       } finally {
         polling = undefined;
       }
-      schedule(idle >= 10 ? 12_000 : idle >= 4 ? 7_000 : host ? 3_000 : 4_000);
+      schedule(
+        following
+          ? 1250
+          : idle >= 10
+            ? 12_000
+            : idle >= 4
+              ? 7_000
+              : host
+                ? 3_000
+                : 4_000,
+      );
     }
 
     function onVisible() {
-      if (document.hidden) clearTimeout(timer);
+      if (document.hidden && !following) clearTimeout(timer);
       else if (
         !stateRef.current ||
         stateRef.current.match ||
@@ -292,7 +309,7 @@ function useLiveParty(
       polling?.abort();
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [apply, host, request]);
+  }, [apply, host, request, following]);
 
   const act = async (action: "vote" | "advance", songId: string) => {
     const current = stateRef.current;
@@ -351,6 +368,8 @@ function PartySongCard({
   volume,
   onListen,
   onAction,
+  follow,
+  broadcast,
 }: {
   entry: PartySong;
   active: boolean;
@@ -360,6 +379,8 @@ function PartySongCard({
   host: boolean;
   hasVoted: boolean;
   volume: number;
+  follow?: PartyPlayback | null;
+  broadcast?: (playing: boolean, seconds: number) => void;
   onListen: () => void;
   onAction: () => void;
 }) {
@@ -397,6 +418,8 @@ function PartySongCard({
           active={active}
           volume={volume}
           onActivate={onListen}
+          follow={follow}
+          broadcast={broadcast}
         />
       </div>
       <div className="party-ballot">
@@ -428,32 +451,101 @@ function PartySongCard({
 function RoomMatchup({
   match,
   state,
+  hostToken,
+  following,
   volume,
   pending,
   act,
 }: {
   match: PartyMatchup;
+  hostToken?: string;
+  following: boolean;
   state: PartyState;
   volume: number;
   pending: boolean;
   act: (songId: string) => void;
 }) {
   const [active, setActive] = useState("");
+  const [syncError, setSyncError] = useState(false);
+  const queued = useRef<Omit<PartyPlayback, "updatedAt"> | undefined>(
+    undefined,
+  );
+  const sending = useRef(false);
+  const disposed = useRef(false);
+  useEffect(() => {
+    disposed.current = false;
+    return () => {
+      disposed.current = true;
+      queued.current = undefined;
+    };
+  }, []);
+  // Serialize updates and coalesce rapid scrubs so an old seek cannot arrive last.
+  async function publish(songId: string, playing: boolean, seconds: number) {
+    queued.current = { songId, playing, seconds };
+    if (sending.current) return;
+    sending.current = true;
+    while (queued.current && !disposed.current) {
+      const cue: Omit<PartyPlayback, "updatedAt"> = queued.current;
+      queued.current = undefined;
+      try {
+        await partyRequest("/" + state.code, {
+          host: hostToken,
+          body: { action: "playback", revision: state.revision, ...cue },
+        });
+        setSyncError(false);
+      } catch (e) {
+        if (
+          disposed.current ||
+          (e instanceof PartyRequestError && e.status === 409)
+        )
+          break;
+        setSyncError(true);
+        if (e instanceof PartyRequestError && e.status < 500) break;
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        queued.current ??= cue;
+      }
+    }
+    sending.current = false;
+  }
+  useEffect(() => {
+    if (following) setActive("");
+  }, [following]);
+  const current = following ? state.playback?.songId : active;
   return (
     <>
+      {syncError && (
+        <p role="alert" className="party-error">
+          Playback sync interrupted. You can still vote.
+        </p>
+      )}
       <div className={`matchup-grid players-${match.songs.length}`}>
         {match.songs.map((entry) => (
           <PartySongCard
             key={entry.song.id}
             entry={entry}
-            active={active === entry.song.id}
+            active={current === entry.song.id}
+            follow={
+              following
+                ? current === entry.song.id
+                  ? state.playback
+                  : null
+                : undefined
+            }
+            broadcast={
+              hostToken
+                ? (playing, seconds) =>
+                    void publish(entry.song.id, playing, seconds)
+                : undefined
+            }
             selected={state.vote === entry.song.id}
             voteCount={state.votes[entry.song.id] ?? 0}
             pending={pending}
             host={state.host}
             hasVoted={Boolean(state.vote)}
             volume={volume}
-            onListen={() => setActive(entry.song.id)}
+            onListen={() => {
+              if (!following) setActive(entry.song.id);
+            }}
             onAction={() => act(entry.song.id)}
           />
         ))}
@@ -469,13 +561,25 @@ function RoomMatchup({
 
 function LiveParty({ code, volume }: { code: string; volume: number }) {
   const [host] = useState(() => readPartyHost(code));
+  const [following, setFollowing] = useState(false);
+  const [staleCue, setStaleCue] = useState(false);
   const [voter] = useState(partyVoterToken);
   const [copy, setCopy] = useState<"ready" | "copied" | "manual">("ready");
   const { state, error, ended, saveError, pending, act, retry } = useLiveParty(
     code,
     host,
     voter,
+    following,
   );
+  useEffect(() => {
+    setStaleCue(false);
+    if (!following || !state?.playback?.playing) return;
+    const timer = window.setTimeout(
+      () => setStaleCue(true),
+      Math.max(0, state.playback.updatedAt + playbackTimeout - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [state?.playback, following]);
 
   return (
     <>
@@ -557,14 +661,47 @@ function LiveParty({ code, volume }: { code: string; volume: number }) {
               </strong>
               <p>
                 {state.host
-                  ? "Everyone listens independently. You decide who advances."
+                  ? "Guests can follow your playback. You decide who advances."
                   : state.vote
                     ? "Vote recorded. Waiting for the host."
-                    : "You control your own playback. Vote once per matchup."}
+                    : "Vote once per matchup."}
               </p>
             </div>
           </header>
+          <div className="party-sync">
+            <Radio size={17} aria-hidden="true" />
+            {state.host ? (
+              <strong>Sharing playback</strong>
+            ) : (
+              <label>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={following}
+                  onChange={(e) => setFollowing(e.target.checked)}
+                />{" "}
+                Follow host playback
+              </label>
+            )}
+            <span aria-live="polite">
+              {state.host
+                ? "Song changes, pauses and seeks are shared with followers."
+                : !following
+                  ? "Listen at your own pace."
+                  : !state.playback
+                    ? "Waiting for the host to play a song."
+                    : staleCue
+                      ? "Waiting for the host to reconnect."
+                      : (state.playback.playing ? "Playing" : "Paused") +
+                        " - " +
+                        state.match.songs.find(
+                          (entry) => entry.song.id === state.playback?.songId,
+                        )?.label}
+            </span>
+          </div>
           <RoomMatchup
+            following={following}
+            hostToken={state.host ? host?.token : undefined}
             key={state.match.id}
             match={state.match}
             state={state}

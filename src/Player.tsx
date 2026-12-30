@@ -2,12 +2,14 @@ import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Ref } from "react";
 import { ExternalLink, Link2, Play, RotateCcw } from "lucide-react";
 import type { PlaybackPosition, Song, SourceOverride } from "./types";
+import { playbackTimeout, playbackTime, type PartyPlayback } from "./party";
 export type SongPlayback = { getPosition: () => PlaybackPosition | undefined };
 type PlayerAPI = {
   playVideo: () => void;
   pauseVideo: () => void;
   setVolume: (n: number) => void;
   seekTo: (n: number, allow: boolean) => void;
+  getPlayerState: () => number;
   getCurrentTime: () => number;
   getDuration: () => number;
   destroy: () => void;
@@ -75,6 +77,8 @@ export function SongPlayer({
   volume,
   onActivate,
   onEdit,
+  follow,
+  broadcast,
 }: {
   song: Pick<Song, "id" | "title" | "youtubeId" | "backupYoutubeId">;
   artistName: string;
@@ -86,6 +90,8 @@ export function SongPlayer({
   volume: number;
   onActivate: () => void;
   onEdit?: () => void;
+  follow?: PartyPlayback | null;
+  broadcast?: (playing: boolean, seconds: number) => void;
 }) {
   const [trim, setTrim] = useState(100);
   useEffect(() => {
@@ -124,6 +130,8 @@ export function SongPlayer({
   }
   const activeRef = useRef(active);
   activeRef.current = active;
+  const callbacks = useRef({ onActivate, follow, broadcast });
+  callbacks.current = { onActivate, follow, broadcast };
   useEffect(() => {
     const frame = mount.current?.querySelector("iframe");
     if (frame) frame.title = (blindLabel ?? song.title) + " – YouTube player";
@@ -177,7 +185,8 @@ export function SongPlayer({
               if (disposed) return;
               setReady(true);
               player.current?.setVolume(outputVolume);
-              if (activeRef.current) player.current?.playVideo();
+              if (activeRef.current && callbacks.current.follow === undefined)
+                player.current?.playVideo();
             },
             onError: (event: { data: number }) => {
               if (disposed) return;
@@ -197,7 +206,11 @@ export function SongPlayer({
             onStateChange: (event: { data: number }) => {
               if (event.data === 1 && !disposed) {
                 hasPlayed.current = true;
-                onActivate();
+                setBlocked(false);
+                if (callbacks.current.follow === undefined)
+                  callbacks.current.onActivate();
+                else if (!callbacks.current.follow?.playing)
+                  player.current?.pauseVideo();
               }
             },
           },
@@ -213,10 +226,69 @@ export function SongPlayer({
     };
   }, [id, start]);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || follow !== undefined) return;
     if (active) player.current?.playVideo();
     else if (hasPlayed.current) player.current?.pauseVideo();
-  }, [active, ready]);
+  }, [active, ready, follow !== undefined]);
+  // Sample the current iframe so native YouTube scrubs are captured even while paused.
+  const publishing = Boolean(broadcast);
+  useEffect(() => {
+    if (!publishing || !ready || !active) return;
+    let last: PartyPlayback | undefined;
+    const sample = () => {
+      const api = player.current;
+      if (!api) return;
+      const state = api.getPlayerState();
+      if (![0, 1, 2].includes(state)) return;
+      const playing = state === 1;
+      const seconds = api.getCurrentTime();
+      if (!Number.isFinite(seconds)) return;
+      const now = Date.now();
+      if (
+        last &&
+        last.playing === playing &&
+        Math.abs(playbackTime(last, now) - seconds) < 0.55 &&
+        (!playing || now - last.updatedAt < 20000)
+      )
+        return;
+      last = { songId: song.id, playing, seconds, updatedAt: now };
+      callbacks.current.broadcast?.(playing, seconds);
+    };
+    sample();
+    const timer = window.setInterval(sample, 250);
+    return () => clearInterval(timer);
+  }, [publishing, ready, active, song.id, id]);
+
+  useEffect(() => {
+    if (!ready || follow === undefined) return;
+    const sync = () => {
+      const api = player.current;
+      if (!api) return;
+      const state = api.getPlayerState();
+      if (!follow) {
+        if (state === 1 || state === 3) api.pauseVideo();
+        return;
+      }
+      const now = Date.now();
+      const playing =
+        follow.playing && now - follow.updatedAt < playbackTimeout;
+      const target = playbackTime(
+        follow,
+        Math.min(now, follow.updatedAt + playbackTimeout),
+      );
+      if (
+        state !== 3 &&
+        Math.abs(api.getCurrentTime() - target) > (playing ? 1.25 : 0.4)
+      )
+        api.seekTo(target, true);
+      if (playing && !blocked && state !== 1 && state !== 3 && state !== 0)
+        api.playVideo();
+      if (!playing && state !== 0 && state !== 2) api.pauseVideo();
+    };
+    sync();
+    const timer = window.setInterval(sync, 1000);
+    return () => clearInterval(timer);
+  }, [ready, follow, blocked, id]);
   useEffect(() => {
     player.current?.setVolume(outputVolume);
   }, [outputVolume, ready]);
@@ -249,7 +321,7 @@ export function SongPlayer({
           )}
         </div>
       )}
-      {blocked && !unavailable && (
+      {blocked && !unavailable && (follow === undefined || follow?.playing) && (
         <button
           className="play-prompt"
           onClick={() => {
@@ -290,7 +362,7 @@ export function SongPlayer({
       </label>
       <div className="source-tools">
         <button
-          disabled={!ready || unavailable}
+          disabled={!ready || unavailable || follow !== undefined}
           onClick={() => {
             onActivate();
             player.current?.seekTo(0, true);

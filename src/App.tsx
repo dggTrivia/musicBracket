@@ -3457,7 +3457,7 @@ const releases = [
     changes: [
       [
         "Host a party.",
-        "Start a bracket and share the invite link or six-character room code. Everyone sees the same matchup and controls their own playback. Each guest votes once per matchup. The host sees the tally and decides who advances.",
+        "Start a bracket and share the invite link or six-character room code. Listen independently by default or turn on Follow host playback to sync song changes, pauses and seeks. Each guest votes once per matchup. The host sees the tally and decides who advances.",
       ],
       [
         "Try a different format.",

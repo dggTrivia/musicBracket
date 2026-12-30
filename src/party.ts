@@ -39,7 +39,23 @@ export type PartyView = {
   { match: PartyMatchup; winner?: never } | { match?: never; winner: PartySong }
 );
 
+export const playbackTimeout = 45_000;
+export type PartyPlayback = {
+  songId: string;
+  playing: boolean;
+  seconds: number;
+  updatedAt: number;
+};
+
+export function playbackTime(cue: PartyPlayback, now: number) {
+  return (
+    cue.seconds + (cue.playing ? Math.max(0, now - cue.updatedAt) / 1000 : 0)
+  );
+}
+
 export type PartyState = PartyView & {
+  serverTime: number;
+  playback?: PartyPlayback;
   code: string;
   expiresAt: number;
   revision: number;

@@ -273,6 +273,7 @@ async function readRoom(
   for (const songId of Object.values(ballots)) votes[songId]++;
   return {
     ...view,
+    serverTime: Date.now(),
     code,
     expiresAt: row.expires_at,
     revision: row.revision,
@@ -487,7 +488,9 @@ export async function partyRoom(
       return error("This party action is invalid.", 400);
     }
     if (
-      (input.action !== "vote" && input.action !== "advance") ||
+      (input.action !== "vote" &&
+        input.action !== "advance" &&
+        input.action !== "playback") ||
       typeof input.songId !== "string"
     )
       return error("This party action is invalid.", 400);
@@ -499,12 +502,41 @@ export async function partyRoom(
       Number.isSafeInteger(since) ? since : -1,
     );
     if (!existing) return missingRoom();
-    if (input.action === "advance" && !existing.host) return noHost();
+    if (input.action !== "vote" && !existing.host) return noHost();
     if (!existing.match || existing.revision !== input.revision)
       return staleMatch();
     if (!existing.match.songs.some((entry) => entry.song.id === input.songId))
       return error("That song is outside the current matchup.", 400);
 
+    if (input.action === "playback") {
+      const { seconds, playing, songId } = input;
+      if (
+        typeof playing !== "boolean" ||
+        typeof seconds !== "number" ||
+        !Number.isFinite(seconds) ||
+        seconds < 0 ||
+        seconds > 86400
+      )
+        return error("Invalid playback position.", 400);
+      const updatedAt = Date.now();
+      // Advancing replaces the entire view, so a cue never carries into the next matchup.
+      const result = await db
+        .prepare(
+          `UPDATE party_rooms SET view = json_set(view, '$.playback', json(?)),
+         version = version + 1 WHERE code = ? AND host_hash = ? AND revision = ? AND expires_at > ?`,
+        )
+        .bind(
+          JSON.stringify({ songId, seconds, playing, updatedAt }),
+          code,
+          host,
+          existing.revision,
+          updatedAt,
+        )
+        .run();
+      return result.meta.changes
+        ? Response.json({ updatedAt }, { headers })
+        : staleMatch();
+    }
     const rejected =
       input.action === "vote"
         ? await castVote(db, existing, voter, input.songId)
