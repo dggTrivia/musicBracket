@@ -67,6 +67,7 @@ export function parseVideo(input: string) {
 export function SongPlayer({
   song,
   artistName,
+  blindLabel,
   source,
   resumePosition,
   ref,
@@ -75,8 +76,9 @@ export function SongPlayer({
   onActivate,
   onEdit,
 }: {
-  song: Song;
+  song: Pick<Song, "id" | "title" | "youtubeId" | "backupYoutubeId">;
   artistName: string;
+  blindLabel?: string;
   source: SourceOverride;
   resumePosition?: PlaybackPosition;
   ref?: Ref<SongPlayback>;
@@ -122,6 +124,10 @@ export function SongPlayer({
   }
   const activeRef = useRef(active);
   activeRef.current = active;
+  useEffect(() => {
+    const frame = mount.current?.querySelector("iframe");
+    if (frame) frame.title = (blindLabel ?? song.title) + " – YouTube player";
+  }, [blindLabel, song.title]);
   useImperativeHandle(
     ref,
     () => ({
@@ -157,7 +163,7 @@ export function SongPlayer({
       start: String(Math.floor(start)),
     });
     element.src = `https://www.youtube.com/embed/${encodeURIComponent(id)}?${params}`;
-    element.title = `${song.title} – YouTube player`;
+    element.title = `${blindLabel ?? song.title} – YouTube player`;
     element.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
     element.allowFullscreen = true;
     element.referrerPolicy = "strict-origin-when-cross-origin";
@@ -261,7 +267,7 @@ export function SongPlayer({
       >
         Song volume
         <input
-          aria-label={`Volume adjustment for ${song.title}`}
+          aria-label={`Volume adjustment for ${blindLabel ?? song.title}`}
           type="range"
           min="0"
           max="150"
@@ -301,7 +307,7 @@ export function SongPlayer({
           }
           target="_blank"
           rel="noopener noreferrer"
-          aria-label={`${watchParams ? "Open" : "Search"} on YouTube: ${song.title} (new tab)`}
+          aria-label={`${watchParams ? "Open" : "Search"} on YouTube: ${blindLabel ?? song.title} (new tab)`}
         >
           <ExternalLink size={13} />{" "}
           {watchParams ? "Open on YouTube" : "Search YouTube"}

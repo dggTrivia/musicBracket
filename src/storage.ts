@@ -1,5 +1,6 @@
 import { migrateFallbacks } from "./migrations";
-import type { HistoryEntry, Run, Settings, SourceOverride } from "./types";
+import type { LocalSource } from "./catalogStore";
+import type { Catalog, HistoryEntry, Run, Settings } from "./types";
 import { currentMatch } from "./engine";
 function historySummary(entry: HistoryEntry): HistoryEntry {
   return {
@@ -28,11 +29,11 @@ const database = new Promise<IDBDatabase>((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error);
 });
-async function readAll<T>(store: string): Promise<T[]> {
+async function readPreference<T>(key: string): Promise<T | undefined> {
   const db = await database;
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(store, "readonly");
-    const req = tx.objectStore(store).getAll();
+    const tx = db.transaction("settings", "readonly");
+    const req = tx.objectStore("settings").get(key);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
@@ -52,11 +53,25 @@ async function remove(store: string, key: string) {
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction(store, "readwrite");
     tx.objectStore(store).delete(key);
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => {
+      announce();
+      resolve();
+    };
     tx.onerror = () => reject(tx.error);
   });
 }
+const changes =
+  typeof window !== "undefined" && "BroadcastChannel" in window
+    ? new BroadcastChannel("musicbracket-library")
+    : null;
+function announce() {
+  changes?.postMessage("refresh");
+}
 export const storage = {
+  subscribe(listener: () => void) {
+    changes?.addEventListener("message", listener);
+    return () => changes?.removeEventListener("message", listener);
+  },
   library: async () => {
     const db = await database;
     return new Promise<{ runs: Run[]; history: HistoryEntry[] }>(
@@ -97,7 +112,12 @@ export const storage = {
           }
         };
         tx.oncomplete = () =>
-          resolve({ runs: active, history: history.result });
+          resolve({
+            runs: active.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+            history: (history.result as HistoryEntry[]).sort((a, b) =>
+              b.completedAt.localeCompare(a.completedAt),
+            ),
+          });
         tx.onabort = () => reject(tx.error);
       },
     );
@@ -141,7 +161,10 @@ export const storage = {
         }
         store.put(run, run.id);
       };
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        announce();
+        resolve();
+      };
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(failure ? Error(failure) : tx.error);
     });
@@ -170,7 +193,10 @@ export const storage = {
       const tx = db.transaction(["history", "history-summaries"], "readwrite");
       tx.objectStore("history").delete(id);
       tx.objectStore("history-summaries").delete(id);
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        announce();
+        resolve();
+      };
       tx.onabort = () => reject(tx.error);
     });
   },
@@ -184,7 +210,10 @@ export const storage = {
       tx.objectStore("runs").clear();
       tx.objectStore("history").clear();
       tx.objectStore("history-summaries").clear();
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        announce();
+        resolve();
+      };
       tx.onabort = () =>
         reject(tx.error ?? Error("Saved brackets could not be cleared."));
     });
@@ -211,18 +240,20 @@ export const storage = {
         );
         runs.delete(entry.id);
       };
-      tx.oncomplete = () => resolve(archived);
+      tx.oncomplete = () => {
+        if (archived) announce();
+        resolve(archived);
+      };
       tx.onabort = () => reject(tx.error);
     });
   },
-  settings: async () => {
-    const list = await readAll<Settings>("settings");
-    return list[0];
-  },
+  settings: () => readPreference<Settings>("preferences"),
+  additions: () => readPreference<Catalog>("additions"),
+  saveAdditions: (c: Catalog) => put("settings", "additions", c),
   saveSettings: (s: Settings) => put("settings", "preferences", s),
   sources: async () => {
     const db = await database;
-    return new Promise<Record<string, SourceOverride>>((resolve, reject) => {
+    return new Promise<Record<string, LocalSource>>((resolve, reject) => {
       const tx = db.transaction("sources");
       const os = tx.objectStore("sources");
       const keys = os.getAllKeys(),
@@ -234,7 +265,7 @@ export const storage = {
       tx.onerror = () => reject(tx.error);
     });
   },
-  saveSource: (id: string, s: SourceOverride) => put("sources", id, s),
+  saveSource: (id: string, s: LocalSource) => put("sources", id, s),
 };
 export function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);

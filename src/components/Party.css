@@ -1,0 +1,292 @@
+.party-host-action {
+  position: relative;
+  max-width: 100%;
+}
+
+.party-host-action > button {
+  white-space: nowrap;
+}
+
+.party-host-action .party-error {
+  max-width: 28ch;
+  margin-top: 5px;
+}
+
+.party-page {
+  min-height: 100vh;
+}
+
+.party-top,
+.party-content {
+  width: min(100% - 80px, 1120px);
+  margin-inline: auto;
+}
+
+.party-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  min-height: 72px;
+  border-bottom: 1px solid var(--line);
+}
+
+.party-top .wordmark {
+  padding: 0;
+}
+
+.party-top .text-button {
+  text-align: right;
+}
+
+.party-content {
+  padding-bottom: 52px;
+}
+
+.party-join {
+  width: min(100%, 530px);
+  margin: clamp(58px, 13vh, 144px) auto;
+}
+
+.party-join > p {
+  margin-top: 12px;
+}
+
+.party-join form {
+  margin-top: 32px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+
+.party-join label,
+.party-copy-fallback {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.party-join-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 210px) max-content;
+  align-items: stretch;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.party-join input,
+.party-copy-fallback input {
+  min-width: 0;
+  height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.party-join input {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  font-variant-numeric: tabular-nums;
+}
+
+.party-join [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.party-room-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 22px;
+  flex-wrap: wrap;
+  padding-block: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.party-room-code,
+.party-room-tools,
+.party-role,
+.party-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.party-room-code span,
+.party-role {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.party-room-code strong {
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--ink);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+}
+
+.party-room-tools {
+  gap: 14px;
+}
+
+.party-role {
+  gap: 5px;
+}
+
+.party-copy-fallback {
+  margin-top: 10px;
+  color: var(--muted);
+}
+
+.party-copy-fallback input {
+  display: block;
+  width: min(100%, 420px);
+  margin-top: 6px;
+}
+
+.party-loading,
+.party-message {
+  margin-top: 16px;
+}
+
+.party-error {
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.party-join .party-error,
+.party-recovery {
+  margin-top: 10px;
+}
+
+.party-match-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 12px 28px;
+  padding: 28px 0 23px;
+}
+
+.party-match-head h1 {
+  font-size: clamp(33px, 4.4vw, 54px);
+}
+
+.party-bracket-name,
+.party-match-status {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.party-bracket-name {
+  margin-bottom: 2px;
+}
+
+.party-match-status {
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.party-match-status strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.party-content .song-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.party-content .matchup-grid {
+  align-items: stretch;
+}
+
+.party-content .song-panel .song-title-row {
+  flex: 1;
+}
+
+.party-ballot {
+  margin-top: 10px;
+}
+
+.party-vote-count {
+  display: block;
+  margin: 0 0 7px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.party-ballot .party-choice {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 12px;
+}
+
+.party-ballot .party-choice[data-selected] {
+  opacity: 1;
+}
+
+.party-winner {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: clamp(42px, 11vh, 124px) 12px;
+  text-align: center;
+}
+
+.party-winner > svg {
+  color: var(--green);
+}
+
+.party-winner > a {
+  margin-top: 10px;
+}
+
+@media (max-width: 650px) {
+  .party-top,
+  .party-content {
+    width: calc(100% - 32px);
+  }
+
+  .party-top {
+    min-height: 62px;
+  }
+
+  .party-match-head {
+    flex-wrap: wrap;
+    padding-top: 20px;
+  }
+
+  .party-match-status {
+    flex-basis: 100%;
+    text-align: left;
+  }
+
+  .party-content .matchup-grid .song-panel:not(.is-playing) .video {
+    display: block;
+  }
+
+  .party-content .matchup-grid .song-panel:not(.is-playing) .video-empty,
+  .party-content
+    .matchup-grid
+    .song-panel:not(.is-playing)
+    :is(.song-volume, .source-tools) {
+    display: flex;
+  }
+}
+
+@media (max-width: 360px) {
+  .party-join-controls {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+}

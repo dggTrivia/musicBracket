@@ -3,6 +3,8 @@
   "include": [
     "/api/brackets",
     "/api/brackets/*",
+    "/api/party",
+    "/api/party/*",
     "/api/result-images",
     "/api/result-images/*"
   ],

@@ -1,3 +1,4 @@
+import { ComparisonInvite } from "./Comparison";
 import { useState, useEffect, useRef, useId } from "react";
 import { Trophy, Trash2, Download, Maximize2, Play, Link2 } from "lucide-react";
 import type { HistoryEntry } from "../types";
@@ -57,7 +58,9 @@ export function HistoryCard({
     : entry.name === defaultName
       ? ""
       : entry.name.trim();
-  const title = customName || `${entry.artist} song bracket`;
+  const unit =
+    entry.result?.definition.options.mode === "albums" ? "album" : "song";
+  const title = customName || `${entry.artist} ${unit} bracket`;
   useEffect(() => {
     const src = URL.createObjectURL(entry.full);
     setUrl(src);
@@ -92,7 +95,7 @@ export function HistoryCard({
               {customName && customName !== entry.artist
                 ? `${entry.artist} · `
                 : ""}
-              {entry.entrantCount} songs ·{" "}
+              {entry.entrantCount} {unit}s ·{" "}
               {new Date(entry.completedAt).toLocaleDateString(undefined, {
                 dateStyle: "medium",
               })}
@@ -173,6 +176,7 @@ export function HistoryCard({
               </button>
             ))}
         </fieldset>
+        {entry.result && <ComparisonInvite run={entry.result} />}
       </div>
       {previewMode && previewImage && (
         <HistoryImageDialog

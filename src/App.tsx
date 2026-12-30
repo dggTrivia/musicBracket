@@ -1,5 +1,37 @@
+import { HistoryInsights } from "./components/HistoryInsights";
+import {
+  ComparisonInvite,
+  RunComparison,
+  WinnerShowcase,
+} from "./components/Comparison";
+import {
+  splitComparisonLink,
+  readComparisonPicks,
+  type ComparisonRun,
+  type ComparisonResult,
+} from "./comparison";
+import { PartyHostButton, PartyRoom } from "./components/Party";
+import { isPartyLink } from "./party";
+import {
+  applyScore,
+  loadCollection,
+  mergeCatalog,
+  validateCatalog,
+  type LocalSource,
+} from "./catalogStore";
+import { CollectionBrowser } from "./components/CollectionBrowser";
+import { Star, Eye, EyeOff, Flag } from "lucide-react";
+import {
+  bracketStages,
+  bracketDecisionCount,
+  matchRoundTitle,
+  stageRemaining,
+  entrantTitle,
+  entrantSourceId,
+} from "./engine";
+import "./enhancements.css";
 import { ChallengeLanding } from "./components/ChallengeLanding";
-import { roundTitle } from "./roundTitle";
+
 import {
   SharedResultImage,
   freezeResult,
@@ -47,7 +79,6 @@ import {
   Settings as SettingsIcon,
   Shuffle,
   Sun,
-  Trophy,
   Undo2,
   Upload,
   Volume2,
@@ -63,7 +94,6 @@ import {
   Users,
 } from "lucide-react";
 import type {
-  Album,
   Artist,
   BracketOptions,
   Catalog,
@@ -81,8 +111,6 @@ import {
   defaultPopularityWeight,
   makeDefinition,
   matchSongs,
-  outcomes,
-  plan,
   selectEntrants,
   songArtist,
   undo,
@@ -223,6 +251,9 @@ const artistPortraits = new Set([
   "young-thug",
 ]);
 const defaultSetupOptions = {
+  verifiedQualityOnly: false,
+  blind: false,
+  mode: "classic" as const,
   includeInterludes: false,
   startAt40: false,
   size: 0,
@@ -328,6 +359,29 @@ export default function App() {
   }, []);
   const [artistChosen, setArtistChosen] = useState(false);
   const [incoming, setIncoming] = useState<Definition | null>(null);
+  const [friend, setFriend] = useState<ComparisonResult>();
+  const [party, setParty] = useState(() => isPartyLink(location.hash));
+  useEffect(() => {
+    const changed = () => {
+      const next = isPartyLink(location.hash);
+      if (party && !next) {
+        setMenu(false);
+        setView("home");
+        setConfirmHome(false);
+        setActiveSong("");
+        void storage
+          .library()
+          .then((library) => {
+            setRuns(library.runs);
+            setHistory(library.history);
+          })
+          .catch((e) => setError(e.message));
+      }
+      setParty(next);
+    };
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, [party]);
   const incomingUrl = useRef<string | undefined>(undefined);
   const leavingForMenu = useRef(false);
   const [share, setShare] = useState<Definition | null>(null);
@@ -341,7 +395,7 @@ export default function App() {
   const [artistQuery, setArtistQuery] = useState("");
   const [artistCategory, setArtistCategory] = useState("");
   const playback = useRef(new Map<string, SongPlayback>());
-  const [winnerRun, setWinnerRun] = useState<Run>();
+
   const [archiveFailures, setArchiveFailures] = useState<string[]>([]);
   const archiving = useRef(new Set<string>());
   const [catalog, setCatalog] = useState<Catalog | null>(null),
@@ -355,15 +409,13 @@ export default function App() {
     [preview, setPreview] = useState<Definition | null>(null),
     [menu, setMenu] = useState(false),
     [bracket, setBracket] = useState(false),
-    [sources, setSources] = useState<Record<string, SourceOverride>>({}),
+    [sources, setSources] = useState<Record<string, LocalSource>>({}),
     [editing, setEditing] = useState<Song | null>(null),
     [activeSong, setActiveSong] = useState(""),
     [playbackLock, setPlaybackLock] = useState(false),
     [notice, setNotice] = useState(""),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [query, setQuery] = useState(""),
-    [libraryArtist, setLibraryArtist] = useState("all");
+    [busy, setBusy] = useState(false);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
     fileInput = useRef<HTMLInputElement>(null),
     catalogInput = useRef<HTMLInputElement>(null);
@@ -388,7 +440,7 @@ export default function App() {
   );
   const run =
       runs.find((r) => r.id === runId) ??
-      (winnerRun?.id === runId ? winnerRun : undefined),
+      history.find((entry) => entry.id === runId)?.result,
     match = run ? currentMatch(run) : undefined;
   const savedPositions = useMemo(
     () =>
@@ -425,6 +477,11 @@ export default function App() {
     (next: View) => {
       if (hoverTimer.current) clearTimeout(hoverTimer.current);
       if (next === "new" && view !== "new") {
+        setPreview(null);
+        setOptions((o) => ({
+          ...o,
+          seed: Math.floor(Math.random() * 2 ** 31),
+        }));
         setArtistChosen(false);
         setArtistQuery("");
         setArtistCategory("");
@@ -432,7 +489,7 @@ export default function App() {
       setView(next);
       setMenu(false);
       setActiveSong("");
-      setQuery("");
+
       if (next === "home") {
         incomingUrl.current = undefined;
         setIncoming(null);
@@ -469,9 +526,11 @@ export default function App() {
     };
   }, []);
   useLayoutEffect(() => {
+    if (party) return;
     if (view !== "home") keepMenuInHistory();
     window.scrollTo(0, 0);
     const onBack = (event: PopStateEvent) => {
+      if (isPartyLink(location.hash)) return;
       if (leavingForMenu.current) {
         leavingForMenu.current = false;
         return;
@@ -486,7 +545,7 @@ export default function App() {
     };
     window.addEventListener("popstate", onBack);
     return () => window.removeEventListener("popstate", onBack);
-  }, [view, playingBracket, navigate]);
+  }, [view, playingBracket, navigate, party]);
   const notify = useCallback((s: string) => {
     setNotice(s);
     setTimeout(() => setNotice(""), 5000);
@@ -505,7 +564,7 @@ export default function App() {
         setRuns([]);
         setHistory([]);
         setRunId("");
-        setWinnerRun(undefined);
+
         setArchiveFailures([]);
         notify("Active runs and history cleared.");
       }
@@ -522,73 +581,41 @@ export default function App() {
   };
   const refresh = async () => {
     const saved = await storage.library();
-    setRuns(saved.runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-    setHistory(
-      saved.history.sort((a, b) => b.completedAt.localeCompare(a.completedAt)),
-    );
+    setRuns(saved.runs);
+    setHistory(saved.history);
   };
   useEffect(() => {
-    Promise.all([
-      fetch("/catalog.json").then((r) => {
-        if (!r.ok) throw Error("The music catalog could not load.");
-        return r.json();
-      }),
+    let canceled = false;
+    const controller = new AbortController();
+    const collection = fetch("/catalog.json", {
+      signal: controller.signal,
+    }).then((r) => {
+      if (!r.ok) throw Error("Could not load music catalog.");
+      return r.json();
+    });
+    const ready = Promise.all([
       storage.settings(),
       storage.library(),
       storage.sources(),
-    ])
-      .then(([data, prefs, savedLibrary, overrides]) => {
-        const local = localStorage.getItem("musicbracket.catalog");
-        const saved: Catalog | undefined = local
-          ? JSON.parse(local)
-          : undefined;
-        const published: Catalog = data;
-        const merge = <T extends { id: string }>(
-          defaults: T[],
-          additions: T[] = [],
-        ) => [
-          ...new Map(
-            [...defaults, ...additions].map((entry) => [entry.id, entry]),
-          ).values(),
-        ];
-        const c: Catalog = {
-          ...published,
-          artists: merge(published.artists, saved?.artists),
-          albums: merge(saved?.albums ?? [], published.albums),
-          songs: merge(published.songs, saved?.songs),
-        };
-        const latest = new Map<string, Song>(
-          data.songs.map((song: Song) => [song.id, song]),
-        );
-        c.songs = c.songs.map((song) => {
-          const published = latest.get(song.id);
-          if (!published) return song;
-          return {
-            ...song,
-            artistIds: [
-              ...new Set([...published.artistIds, ...song.artistIds]),
-            ],
-            albumIds: [...new Set([...published.albumIds, ...song.albumIds])],
-            ...(song.scoreSource !== "Personal override"
-              ? {
-                  quality: published.quality,
-                  qualityEstimated: published.qualityEstimated,
-                  popularity: published.popularity,
-                  scoreSource: published.scoreSource,
-                }
-              : {}),
-            youtubeId: published.youtubeId ?? song.youtubeId,
-            backupYoutubeId: published.backupYoutubeId ?? song.backupYoutubeId,
-            streamCount:
-              published.streamCount ?? published.popularitySource?.streams,
-          };
-        });
+    ]).then(([prefs, library, sources]) => {
+      if (canceled) return;
+      setSettings({ ...defaults, ...prefs });
+      setRuns(library.runs);
+      setHistory(library.history);
+      setSources(sources);
+      setLoaded(true);
+      return sources;
+    });
+    Promise.all([collection, ready])
+      .then(async ([data, overrides]) => {
+        if (canceled || !overrides) return;
+        const local = { ...overrides };
+        const { catalog: c, warning } = await loadCollection(data, local);
+        if (canceled) return;
+        setSources(local);
         setCatalog(c);
-        setSettings({ ...defaults, ...prefs });
-        setRuns(savedLibrary.runs);
-        setHistory(savedLibrary.history);
-        setSources(overrides);
-        const a = c.artists.find((a) => a.id === "kanye-west") || c.artists[0];
+        if (warning) setError(warning);
+        const a = c.artists.find((a) => a.id === "kanye-west") ?? c.artists[0];
         setOptions((o) => ({
           ...o,
           artistId: a.id,
@@ -598,15 +625,107 @@ export default function App() {
             )
             .map((x) => x.id),
         }));
-        setLoaded(true);
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => {
+        if (!canceled) setError(e.message);
+      });
+    return () => {
+      canceled = true;
+      controller.abort();
+    };
   }, []);
+  useEffect(() => {
+    if (!loaded || party) return;
+    let stale = false;
+    const sync = async () => {
+      try {
+        const library = await storage.library();
+        if (stale) return;
+        setRuns(library.runs);
+        setHistory(library.history);
+        if (
+          view === "game" &&
+          match &&
+          library.runs.find((r) => r.id === runId)?.updatedAt !== run?.updatedAt
+        ) {
+          setActiveSong("");
+          setLastReveal("");
+          setRevealed("");
+        }
+        if (
+          view === "game" &&
+          runId &&
+          !library.runs.some((r) => r.id === runId) &&
+          !library.history.some((h) => h.id === runId)
+        ) {
+          setBracket(false);
+          navigate(match ? "active" : "history");
+          notify("This bracket changed in another tab.");
+        }
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    };
+    const visible = () => {
+      if (document.visibilityState === "visible") void sync();
+    };
+    const unsubscribe = storage.subscribe(sync);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      stale = true;
+      unsubscribe();
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [
+    loaded,
+    view,
+    runId,
+    run?.updatedAt,
+    Boolean(match),
+    navigate,
+    notify,
+    party,
+  ]);
+  useLayoutEffect(() => {
+    if (view === "new" && !incoming) {
+      const heading = document.querySelector<HTMLElement>(
+        artistChosen ? ".record-collection h2" : ".artist-picker-heading h2",
+      );
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+      window.scrollTo(0, 0);
+    }
+  }, [artistChosen, view, incoming, Boolean(catalog)]);
+  const [revealed, setRevealed] = useState("");
+  const [lastReveal, setLastReveal] = useState("");
+  const blind = Boolean(
+    run?.definition.options.blind && match && revealed !== run.id + match.id,
+  );
+  const [featuredIndex, setFeaturedIndex] = useState(() =>
+    Math.floor(Math.random() * suggestedMixes.length),
+  );
+  const featured = suggestedMixes[featuredIndex];
+  const settingsPanel = useRef<HTMLElement>(null);
+  const [jumpVisible, setJumpVisible] = useState(false);
+  useEffect(() => {
+    const panel = settingsPanel.current;
+    if (!panel || view !== "new" || !artistChosen || !catalog) return;
+    const observer = new IntersectionObserver(([entry]) =>
+      setJumpVisible(entry.boundingClientRect.top > window.innerHeight - 50),
+    );
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [view, artistChosen, catalog, incoming]);
   useEffect(() => {
     let request = 0;
     const openLink = async () => {
       const id = ++request;
-      const hash = window.location.hash;
+      const { challengeHash: hash, comparison } = splitComparisonLink(
+        window.location.hash,
+      );
+      setFriend(undefined);
       if (!isChallengeLink(hash)) {
         incomingUrl.current = undefined;
         setIncoming(null);
@@ -630,6 +749,8 @@ export default function App() {
         const definition = await readChallengeLink(hash);
         if (id === request && incomingUrl.current === replayUrl) {
           setError("");
+          if (comparison !== undefined)
+            setFriend(readComparisonPicks(definition, comparison));
           setIncoming(definition);
         }
       } catch {
@@ -687,6 +808,8 @@ export default function App() {
     else navigate("home");
   };
   const resume = (savedRun: Run) => {
+    setLastReveal("");
+    setRevealed("");
     setRunId(savedRun.id);
     navigate("game");
   };
@@ -697,7 +820,7 @@ export default function App() {
   const activate = (id: string) => setActiveSong(id);
   const vote = useCallback(
     async (id: string) => {
-      if (!run || busy) return;
+      if (!run || busy || party) return;
       try {
         setBusy(true);
         const next = choose(
@@ -713,6 +836,10 @@ export default function App() {
             ? prepareRoundCue(settings.volume)
             : undefined;
         await storage.saveRun(next, { previous: run });
+        if (run.definition.options.blind && match) {
+          const chosen = matchSongs(run, match).find((s) => s.id === id);
+          if (chosen) setLastReveal(entrantTitle(run.definition, chosen));
+        }
         if (hoverTimer.current) clearTimeout(hoverTimer.current);
         setRuns((list) => list.map((r) => (r.id === next.id ? next : r)));
         setActiveSong("");
@@ -723,11 +850,19 @@ export default function App() {
         setBusy(false);
       }
     },
-    [run, busy, match, settings.resumeSongs, settings.volume],
+    [run, busy, match, settings.resumeSongs, settings.volume, party],
   );
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (
+        party ||
+        menu ||
+        e.repeat ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.defaultPrevented ||
+        document.querySelector('[role="dialog"],[role="alertdialog"]') ||
         (e.target as HTMLElement).closest("input,select,textarea,button,a") ||
         editing ||
         bracket ||
@@ -749,7 +884,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [run, match, view, editing, bracket, vote, showPrompt]);
+  }, [run, match, view, editing, bracket, vote, showPrompt, party, menu]);
   const archive = useCallback(
     async (finished: Run) => {
       if (archiving.current.has(finished.id)) return;
@@ -760,7 +895,7 @@ export default function App() {
           await refresh();
           return;
         }
-        if (finished.id === runId) setWinnerRun(finished);
+
         setHistory((items) => [
           entry,
           ...items.filter((item) => item.id !== entry.id),
@@ -776,7 +911,7 @@ export default function App() {
         archiving.current.delete(finished.id);
       }
     },
-    [runId, exportTheme, sources],
+    [exportTheme, sources],
   );
   useEffect(() => {
     for (const finished of runs) {
@@ -784,6 +919,21 @@ export default function App() {
         void archive(finished);
     }
   }, [runs, archiveFailures, archive]);
+  const field = useMemo(
+    () =>
+      view === "new" && artistChosen && catalog && !incoming
+        ? selectEntrants(options, catalog.songs, catalog.albums)
+        : null,
+    [view, artistChosen, catalog, incoming, options],
+  );
+  if (party)
+    return (
+      <PartyRoom
+        dark={settings.dark}
+        appearance={settings.appearance}
+        volume={settings.volume}
+      />
+    );
   if (isResultLink(location.hash) || resultView?.shared) {
     const rawTheme = new URLSearchParams(location.search).get("image");
     return (
@@ -802,7 +952,7 @@ export default function App() {
         <button onClick={() => location.reload()}>Try again</button>
       </div>
     );
-  if (!catalog || !loaded)
+  if ((!catalog && view !== "home") || !loaded)
     return (
       <div className="load-state">
         <Disc3 className="loading-disc" size={44} />
@@ -810,24 +960,29 @@ export default function App() {
         <p>Opening the record collection…</p>
       </div>
     );
-  const c = catalog;
+  const c: Catalog = catalog ?? { artists: [], albums: [], songs: [] };
   const searchKey = (value: string) =>
     value
       .normalize("NFD")
       .replace(/\p{Diacritic}/gu, "")
       .toLocaleLowerCase()
       .replace(/[^a-z0-9\p{L}]+/gu, "");
+  const favorites = new Set(settings.favoriteArtists);
   const artistSearch = searchKey(artistQuery);
   const category = artistCategories.find(
     (group) => group.label === artistCategory,
   );
   const visibleArtists =
     view === "new" && !artistChosen
-      ? sortedArtists.filter(
-          (a) =>
-            (!category || category.artists.includes(a.id)) &&
-            searchKey(a.name).includes(artistSearch),
-        )
+      ? sortedArtists
+          .filter(
+            (a) =>
+              (!category || category.artists.includes(a.id)) &&
+              searchKey(a.name).includes(artistSearch),
+          )
+          .sort(
+            (a, b) => Number(favorites.has(b.id)) - Number(favorites.has(a.id)),
+          )
       : [];
   const artistAlbums = options.artistAlbums;
   const mixed = artistAlbums !== undefined;
@@ -856,30 +1011,19 @@ export default function App() {
     .sort((a, b) => a.year - b.year);
   const artistPickerView = settings.artistPickerView ?? "grid";
   const albumPickerView = settings.albumPickerView ?? "grid";
-  const librarySelection =
-    view === "library" && libraryArtist !== "all"
-      ? c.artists.find((a) => a.id === libraryArtist)
-      : undefined;
-  const libraryTracks = librarySelection
-    ? c.songs.filter((s) => s.artistIds.includes(librarySelection.id))
-    : c.songs;
-  const libraryAlbumCount = c.albums.filter(
-    (a) =>
-      !a.singles &&
-      (!librarySelection || a.artistIds.includes(librarySelection.id)),
-  ).length;
   const selectedAlbums = artistAlbums?.[artist.id] ?? options.albumIds;
   const singlesSelected = Boolean(
     singles && selectedAlbums.includes(singles.id),
   );
-  const field =
-    view === "new" && artistChosen ? selectEntrants(options, c.songs) : null;
+
   const entrants = field?.entrants.length ?? 0;
   const canStart =
     entrants >= 2 &&
     (!mixed || mixedArtists.every((a) => (field?.counts.get(a.id) ?? 0) > 0));
-  const stages =
-    entrants >= 2 ? plan(entrants, options.first, options.second) : [];
+  const albumsMode = options.mode === "albums";
+  const secondChance = options.mode === "secondChance";
+  const unit = albumsMode ? "albums" : "songs";
+  const stages = bracketStages(entrants, options);
   const setOption = <K extends keyof BracketOptions>(
     key: K,
     value: BracketOptions[K],
@@ -908,7 +1052,7 @@ export default function App() {
   };
   const chooseArtist = (a: Artist) => {
     if (!artistAlbums) {
-      if (a.id !== options.artistId) {
+      if (a.id !== options.artistId || options.artistAlbums) {
         setOptions((o) => ({
           ...o,
           artistId: a.id,
@@ -964,6 +1108,7 @@ export default function App() {
     if (artists.length < 2) return;
     setOptions((o) => ({
       ...o,
+      ...defaultSetupOptions,
       artistId: artists[0][0],
       artistAlbums: Object.fromEntries(artists),
       albumIds: [...new Set(artists.flatMap(([, albumIds]) => albumIds))],
@@ -1009,7 +1154,8 @@ export default function App() {
           "You have five active runs. Finish or delete one in Active runs first.",
         );
       const definition = challenge || preview || buildDefinition(options);
-      const next: Run = {
+      const next: ComparisonRun = {
+        ...(challenge && friend ? { friend } : {}),
         id: crypto.randomUUID(),
         definition,
         picks: [],
@@ -1018,6 +1164,8 @@ export default function App() {
       await storage.saveRun(next);
       setRuns((r) => [next, ...r]);
       setRunId(next.id);
+      setLastReveal("");
+      setRevealed("");
       if (challenge) dismissChallenge();
       navigate("game");
       notify(challenge ? "Your replay is saved." : "Your bracket is saved.");
@@ -1035,6 +1183,8 @@ export default function App() {
       if (hoverTimer.current) clearTimeout(hoverTimer.current);
       setRuns((list) => list.map((r) => (r.id === next.id ? next : r)));
       setActiveSong("");
+      setLastReveal("");
+      setRevealed("");
       notify("Last pick undone.");
     } catch (e) {
       setError((e as Error).message);
@@ -1045,7 +1195,17 @@ export default function App() {
       if (file.size > 8_000_000) throw Error("This file is too large.");
       const input = JSON.parse(await file.text());
       const d = validateDefinition(input.definition || input);
-      let next: Run = {
+      let next: ComparisonRun = {
+        ...(input.friend
+          ? {
+              friend: readComparisonPicks(
+                d,
+                String(input.friend.version) +
+                  "." +
+                  String(input.friend.choices),
+              ),
+            }
+          : {}),
         id: crypto.randomUUID(),
         definition: d,
         picks: [],
@@ -1074,7 +1234,12 @@ export default function App() {
             (!v.primary || /^[\w-]{11}$/.test(v.primary)) &&
             (!v.backup || /^[\w-]{11}$/.test(v.backup))
           ) {
-            await storage.saveSource(song.id, v);
+            await storage.saveSource(entrantSourceId(song), {
+              ...sources[entrantSourceId(song)],
+              primary: v.primary,
+              backup: v.backup,
+              start: v.start,
+            });
           }
         }
         setSources(await storage.sources());
@@ -1097,8 +1262,8 @@ export default function App() {
                 ...run,
                 sources: Object.fromEntries(
                   run.definition.songs
-                    .filter((s) => sources[s.id])
-                    .map((s) => [s.id, sources[s.id]]),
+                    .filter((s) => sources[entrantSourceId(s)])
+                    .map((s) => [s.id, sources[entrantSourceId(s)]]),
                 ),
               },
               null,
@@ -1122,7 +1287,7 @@ export default function App() {
         {
           ...selected.definition,
           songs: selected.definition.songs.map((song) => {
-            const current = currentSongs.get(song.id);
+            const current = currentSongs.get(entrantSourceId(song));
             return current
               ? {
                   ...song,
@@ -1135,6 +1300,20 @@ export default function App() {
         sources,
       ),
     );
+  };
+  const toggleReport = async (id: string) => {
+    const next = { ...sources[id], reported: !sources[id]?.reported };
+    try {
+      await storage.saveSource(id, next);
+      setSources((entries) => ({ ...entries, [id]: next }));
+      notify(
+        next.reported
+          ? "Flagged in your library for review."
+          : "Video flag removed.",
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    }
   };
   const navItems: {
     id: View;
@@ -1154,11 +1333,19 @@ export default function App() {
     { id: "library", label: "Music library", icon: Library },
     { id: "settings", label: "Settings", icon: SettingsIcon },
   ];
+  const previousCompletion =
+    friend && incoming
+      ? history.find(
+          (h) =>
+            h.result?.definition.id === incoming.id &&
+            JSON.stringify(h.result.definition.matches) ===
+              JSON.stringify(incoming.matches),
+        )?.result
+      : undefined;
   const stageLabel =
-    run && match
-      ? roundTitle(match.round, run.definition.roundSizes.length - 1)
-      : "";
-  const stageSize = match && run ? run.definition.roundSizes[match.round] : 0;
+    run && match ? matchRoundTitle(run.definition, match.round) : "";
+  const stageSize =
+    match && run ? stageRemaining(run.definition, match.round) : 0;
   return (
     <div
       className={`app ${pinned ? "menu-pinned" : ""} ${docked ? "streaming-docked" : ""}`}
@@ -1249,7 +1436,7 @@ export default function App() {
                 </button>
               ))}
             </nav>
-            {streaming && run && view === "game" && (
+            {streaming && run && !blind && view === "game" && (
               <div className="streaming-shelf">
                 <strong>{run.definition.artist.name}</strong>
                 <div aria-hidden="true">
@@ -1368,7 +1555,18 @@ export default function App() {
           )}
           {view === "home" && (
             <MainMenu
-              albums={c.albums}
+              featured={featured}
+              onMix={
+                catalog
+                  ? () => {
+                      navigate("new");
+                      openSuggestedMix(featured);
+                    }
+                  : undefined
+              }
+              onShuffle={() =>
+                setFeaturedIndex((index) => (index + 1) % suggestedMixes.length)
+              }
               latestRun={activeRuns.reduce<Run | undefined>(
                 (latest, item) =>
                   !latest || item.updatedAt > latest.updatedAt ? item : latest,
@@ -1380,13 +1578,27 @@ export default function App() {
             />
           )}
           {view === "new" && incoming && (
-            <ChallengeLanding
-              definition={incoming}
-              busy={busy}
-              full={activeRuns.length >= 5}
-              onPlay={() => void start(incoming)}
-              onBack={dismissChallenge}
-            />
+            <>
+              {" "}
+              {friend && (
+                <p className="compare-note">
+                  Play to reveal your friend’s picks and see where you agree.
+                </p>
+              )}
+              <ChallengeLanding
+                definition={incoming}
+                busy={busy}
+                full={activeRuns.length >= 5}
+                onPlay={() => void start(incoming)}
+                onBack={dismissChallenge}
+              />
+              {previousCompletion && friend && (
+                <details className="existing-comparison">
+                  <summary>Compare with my previous result</summary>
+                  <RunComparison run={previousCompletion} friend={friend} />
+                </details>
+              )}
+            </>
           )}
           {view === "new" && !incoming && (
             <>
@@ -1529,50 +1741,74 @@ export default function App() {
                     className={`artist-grid ${artistPickerView === "list" ? "artist-list" : ""}`}
                   >
                     {visibleArtists.map((a) => (
-                      <button
-                        key={a.id}
-                        className="artist-choice"
-                        aria-pressed={
-                          artistAlbums
-                            ? Object.hasOwn(artistAlbums, a.id)
-                            : undefined
-                        }
-                        disabled={
-                          artistAlbums &&
-                          mixedArtists.length >= 8 &&
-                          !Object.hasOwn(artistAlbums, a.id)
-                        }
-                        onClick={() => chooseArtist(a)}
-                      >
-                        <span className="artist-portrait" aria-hidden="true">
-                          {artistPortraits.has(a.id) ? (
-                            <img
-                              src={`/artists/${a.id}.webp?v=2`}
-                              alt=""
-                              loading="lazy"
-                            />
-                          ) : (
-                            <Disc3 size={30} />
-                          )}
-                        </span>
-                        <span className="artist-name">{a.name}</span>
-                        <span className="artist-arrow" aria-hidden="true">
-                          {mixed ? (
-                            Object.hasOwn(artistAlbums, a.id) ? (
-                              <>
-                                <Check size={15} strokeWidth={3} />
-                                <span className="artist-picked-label">
-                                  Picked
-                                </span>
-                              </>
+                      <div className="artist-entry" key={a.id}>
+                        <button
+                          className="artist-choice"
+                          aria-pressed={
+                            artistAlbums
+                              ? Object.hasOwn(artistAlbums, a.id)
+                              : undefined
+                          }
+                          disabled={
+                            artistAlbums &&
+                            mixedArtists.length >= 8 &&
+                            !Object.hasOwn(artistAlbums, a.id)
+                          }
+                          onClick={() => chooseArtist(a)}
+                        >
+                          <span className="artist-portrait" aria-hidden="true">
+                            {artistPortraits.has(a.id) ? (
+                              <img
+                                src={`/artists/${a.id}.webp?v=2`}
+                                alt=""
+                                loading="lazy"
+                              />
                             ) : (
-                              <Plus size={16} />
-                            )
-                          ) : (
-                            <ArrowRight size={16} />
-                          )}
-                        </span>
-                      </button>
+                              <Disc3 size={30} />
+                            )}
+                          </span>
+                          <span className="artist-name">{a.name}</span>
+                          <span className="artist-arrow" aria-hidden="true">
+                            {mixed ? (
+                              Object.hasOwn(artistAlbums, a.id) ? (
+                                <>
+                                  <Check size={15} strokeWidth={3} />
+                                  <span className="artist-picked-label">
+                                    Picked
+                                  </span>
+                                </>
+                              ) : (
+                                <Plus size={16} />
+                              )
+                            ) : (
+                              <ArrowRight size={16} />
+                            )}
+                          </span>
+                        </button>
+                        <button
+                          className="favorite-artist"
+                          aria-label={"Favorite " + a.name}
+                          title={
+                            favorites.has(a.id)
+                              ? "Remove from favorites"
+                              : "Pin to the top"
+                          }
+                          aria-pressed={favorites.has(a.id)}
+                          onClick={() => {
+                            setSettings((previous) => {
+                              const ids = new Set(previous.favoriteArtists);
+                              if (ids.has(a.id)) ids.delete(a.id);
+                              else ids.add(a.id);
+                              return { ...previous, favoriteArtists: [...ids] };
+                            });
+                          }}
+                        >
+                          <Star
+                            size={16}
+                            fill={favorites.has(a.id) ? "currentColor" : "none"}
+                          />
+                        </button>
+                      </div>
                     ))}
                   </div>
                   {!visibleArtists.length && (
@@ -1641,7 +1877,7 @@ export default function App() {
                           ))}
                         </div>
                       )}
-                      {singles && (
+                      {singles && !albumsMode && (
                         <div className="singles-picker">
                           <label className="singles-picker-toggle">
                             <input
@@ -1756,11 +1992,36 @@ export default function App() {
                         ))}
                       </div>
                     </section>
-                    <aside className="setup-settings">
+                    {jumpVisible && (
+                      <div className="setup-jump">
+                        <span>
+                          {entrants} {unit}
+                        </span>
+                        <button
+                          className="primary"
+                          onClick={() => {
+                            settingsPanel.current?.scrollIntoView({
+                              block: "start",
+                            });
+                            settingsPanel.current?.focus({
+                              preventScroll: true,
+                            });
+                          }}
+                        >
+                          Bracket options <ArrowRight size={16} />
+                        </button>
+                      </div>
+                    )}
+                    <aside
+                      className="setup-settings"
+                      ref={settingsPanel}
+                      tabIndex={-1}
+                      aria-label="Bracket options"
+                    >
                       <div className="summary-stamp">
                         <span>{entrants}</span>
                         <div>
-                          songs in the mix
+                          {unit} in the mix
                           <br />
                           <small>
                             {mixed
@@ -1772,7 +2033,7 @@ export default function App() {
                       {mixed && (
                         <ul
                           className="lineup-counts"
-                          aria-label="Songs entering for each artist"
+                          aria-label={unit + " entering for each artist"}
                         >
                           {mixedArtists.map((a) => (
                             <li key={a.id}>
@@ -1795,10 +2056,44 @@ export default function App() {
                         />
                       </div>
                       <div className="field">
-                        <SettingLabel id="setup-size" label="How many songs?">
-                          {mixed
-                            ? "Smaller brackets give each artist an even share where possible. Extra slots go to artists with songs left."
-                            : "Smaller brackets pick the highest-scoring songs from your selected albums. If fewer songs are available, they all enter."}
+                        <label htmlFor="game-mode">Tournament</label>
+                        <select
+                          id="game-mode"
+                          value={options.mode ?? "classic"}
+                          onChange={(e) =>
+                            setOption(
+                              "mode",
+                              e.target.value as BracketOptions["mode"],
+                            )
+                          }
+                        >
+                          <option value="classic">Song bracket</option>
+                          <option value="albums">Album bracket</option>
+                          <option value="secondChance">Second chance</option>
+                        </select>
+                        {albumsMode && (
+                          <p className="field-note">
+                            Vote for each album using its highest-ranked
+                            available track. Singles are excluded.
+                          </p>
+                        )}
+                        {secondChance && (
+                          <p className="field-note">
+                            Two losses eliminate a song. If the undefeated
+                            finalist loses, one rematch decides the winner.
+                          </p>
+                        )}
+                      </div>
+                      <div className="field">
+                        <SettingLabel
+                          id="setup-size"
+                          label={"How many " + unit + "?"}
+                        >
+                          {albumsMode
+                            ? "Each selected album enters once. Smaller brackets use each album’s representative track to rank it."
+                            : mixed
+                              ? "Smaller brackets give each artist an even share where possible. Extra slots go to artists with songs left."
+                              : "Smaller brackets pick the highest-scoring songs from your selected albums. If fewer songs are available, they all enter."}
                         </SettingLabel>
                         <select
                           id="setup-size"
@@ -1807,124 +2102,145 @@ export default function App() {
                             setOption("size", Number(e.target.value))
                           }
                         >
-                          <option value={0}>Every selected song</option>
+                          <option value={0}>
+                            Every selected {albumsMode ? "album" : "song"}
+                          </option>
                           {[8, 16, 32, 64, 128].map((n) => (
                             <option key={n} value={n}>
                               {mixed
-                                ? `${n} songs · balanced mix`
-                                : `Best ${n} songs`}
+                                ? `${n} ${unit} · balanced mix`
+                                : `Best ${n} ${unit}`}
                             </option>
                           ))}
                         </select>
                       </div>
-                      <div className="field">
-                        <SettingLabel id="setup-opening" label="Round 1">
-                          Choose one winner in each matchup. The game balances
-                          the opening groups and runs every later round one on
-                          one.
-                        </SettingLabel>
-                        <select
-                          id="setup-opening"
-                          value={options.first}
-                          onChange={(e) =>
-                            setOption("first", Number(e.target.value))
-                          }
-                        >
-                          <option value={2}>1 vs 1</option>
-                          <option value={3}>Up to 3 songs</option>
-                          <option value={4}>Up to 4 songs</option>
-                        </select>
-                      </div>
-                      <SongWeightControl
-                        value={
-                          options.popularityWeight ?? defaultPopularityWeight
-                        }
-                        onChange={(value) =>
-                          setOption("popularityWeight", value)
-                        }
-                      />
-                      <div className="field range-label">
-                        <SettingLabel
-                          id="setup-shuffle"
-                          label="Shuffle character"
-                        >
-                          Balanced spreads high-scoring songs across the
-                          bracket. Surprising varies the matchups and lets
-                          lower-scoring songs enter smaller brackets. Preview &
-                          shuffle shows the selected songs before you start.
-                        </SettingLabel>
-                        <strong>
-                          {options.randomness < 25
-                            ? "Carefully seeded"
-                            : options.randomness < 65
-                              ? "A little unexpected"
-                              : "Feeling adventurous"}
-                        </strong>
+                      {!secondChance && (
+                        <div className="field">
+                          <SettingLabel id="setup-opening" label="Round 1">
+                            Choose one winner in each matchup. The game balances
+                            the opening groups and runs every later round one on
+                            one.
+                          </SettingLabel>
+                          <select
+                            id="setup-opening"
+                            value={options.first}
+                            onChange={(e) =>
+                              setOption("first", Number(e.target.value))
+                            }
+                          >
+                            <option value={2}>1 vs 1</option>
+                            <option value={3}>Up to 3 {unit}</option>
+                            <option value={4}>Up to 4 {unit}</option>
+                          </select>
+                        </div>
+                      )}
+                      <label className="blind-option">
                         <input
-                          id="setup-shuffle"
-                          type="range"
-                          min="0"
-                          max="100"
-                          value={options.randomness}
-                          onChange={(e) =>
-                            setOption("randomness", +e.target.value)
-                          }
-                        />
-                        <span className="range-ends">
-                          <span>Balanced</span>
-                          <span>Surprising</span>
-                        </span>
-                      </div>
-                      <div className="check-field">
-                        <input
-                          id="verified-quality"
                           type="checkbox"
-                          checked={options.verifiedQualityOnly ?? false}
-                          onChange={(e) =>
-                            setOption("verifiedQualityOnly", e.target.checked)
+                          checked={!!options.blind}
+                          onChange={(e) => setOption("blind", e.target.checked)}
+                        />{" "}
+                        Blind mode
+                      </label>
+                      {options.blind && (
+                        <p className="field-note">
+                          Names, covers and scores are hidden until you pick.
+                          YouTube may still show the artist or title.
+                        </p>
+                      )}
+                      <details className="advanced-options">
+                        <summary>Advanced options</summary>
+                        <SongWeightControl
+                          value={
+                            options.popularityWeight ?? defaultPopularityWeight
+                          }
+                          onChange={(value) =>
+                            setOption("popularityWeight", value)
                           }
                         />
-                        <SettingLabel
-                          id="verified-quality"
-                          label="Only verified quality scores"
-                        >
-                          Exclude tracks with estimated quality scores.
-                        </SettingLabel>
-                      </div>
-                      <div className="check-field">
-                        <input
-                          id="setup-interludes"
-                          type="checkbox"
-                          checked={options.includeInterludes}
-                          onChange={(e) =>
-                            setOption("includeInterludes", e.target.checked)
-                          }
-                        />
-                        <SettingLabel
-                          id="setup-interludes"
-                          label="Include skits & interludes"
-                        >
-                          Add spoken skits and interludes from your selected
-                          albums to the eligible tracks.
-                        </SettingLabel>
-                      </div>
-                      <div className="check-field">
-                        <input
-                          id="setup-start-time"
-                          type="checkbox"
-                          checked={options.startAt40 ?? false}
-                          onChange={(event) =>
-                            setOption("startAt40", event.target.checked)
-                          }
-                        />
-                        <SettingLabel
-                          id="setup-start-time"
-                          label="Start songs at 40 seconds"
-                        >
-                          Start playback 40 seconds into each song when the
-                          video is long enough.
-                        </SettingLabel>
-                      </div>
+                        <div className="field range-label">
+                          <SettingLabel
+                            id="setup-shuffle"
+                            label="Shuffle character"
+                          >
+                            Balanced spreads high-scoring songs across the
+                            bracket. Surprising varies the matchups and lets
+                            lower-scoring songs enter smaller brackets. Preview
+                            & shuffle shows the selected songs before you start.
+                          </SettingLabel>
+                          <strong>
+                            {options.randomness < 25
+                              ? "Carefully seeded"
+                              : options.randomness < 65
+                                ? "A little unexpected"
+                                : "Feeling adventurous"}
+                          </strong>
+                          <input
+                            id="setup-shuffle"
+                            type="range"
+                            min="0"
+                            max="100"
+                            value={options.randomness}
+                            onChange={(e) =>
+                              setOption("randomness", +e.target.value)
+                            }
+                          />
+                          <span className="range-ends">
+                            <span>Balanced</span>
+                            <span>Surprising</span>
+                          </span>
+                        </div>
+                        <div className="check-field">
+                          <input
+                            id="verified-quality"
+                            type="checkbox"
+                            checked={options.verifiedQualityOnly ?? false}
+                            onChange={(e) =>
+                              setOption("verifiedQualityOnly", e.target.checked)
+                            }
+                          />
+                          <SettingLabel
+                            id="verified-quality"
+                            label="Only verified quality scores"
+                          >
+                            Exclude tracks with estimated quality scores.
+                          </SettingLabel>
+                        </div>
+                        <div className="check-field">
+                          <input
+                            id="setup-interludes"
+                            type="checkbox"
+                            checked={options.includeInterludes}
+                            onChange={(e) =>
+                              setOption("includeInterludes", e.target.checked)
+                            }
+                          />
+                          <SettingLabel
+                            id="setup-interludes"
+                            label="Include skits & interludes"
+                          >
+                            Add spoken skits and interludes from your selected
+                            albums to the eligible tracks.
+                          </SettingLabel>
+                        </div>
+                        <div className="check-field">
+                          <input
+                            id="setup-start-time"
+                            type="checkbox"
+                            checked={options.startAt40 ?? false}
+                            onChange={(event) =>
+                              setOption("startAt40", event.target.checked)
+                            }
+                          />
+                          <SettingLabel
+                            id="setup-start-time"
+                            label="Start songs at 40 seconds"
+                          >
+                            Start playback 40 seconds into each song when the
+                            video is long enough.
+                          </SettingLabel>
+                        </div>
+                      </details>
                       <button
                         type="button"
                         className="text-button"
@@ -1943,16 +2259,17 @@ export default function App() {
                         {canStart ? (
                           <>
                             <span>
-                              {[entrants, ...stages.map((s) => s.length)].join(
-                                " → ",
-                              )}
+                              {secondChance
+                                ? "Winners → Second chance → Final"
+                                : [
+                                    ...stages.map((stage) => stage.entrants),
+                                    1,
+                                  ].join(" → ")}
                             </span>
                             <small>
-                              {stages.reduce(
-                                (n, s) => n + s.filter((k) => k > 1).length,
-                                0,
-                              )}{" "}
-                              picks to find your winner
+                              {secondChance ? "Up to " : ""}
+                              {bracketDecisionCount(entrants, options)} picks to
+                              find your winner
                             </small>
                           </>
                         ) : (
@@ -1961,16 +2278,30 @@ export default function App() {
                               ? "Choose enough albums for every artist to have a song in the mix."
                               : options.verifiedQualityOnly
                                 ? "Select albums with at least two verified tracks, or turn off the verified-only filter."
-                                : "Select at least two songs."}
+                                : albumsMode
+                                  ? "Select at least two albums."
+                                  : "Select at least two songs."}
                           </small>
                         )}
                       </div>
                       <button
                         className="secondary wide"
                         disabled={!canStart}
-                        onClick={newPreview}
+                        title={
+                          options.blind
+                            ? "Reseed the bracket without revealing the entrants"
+                            : undefined
+                        }
+                        onClick={() => {
+                          newPreview();
+                          if (options.blind)
+                            notify("Matchups shuffled. Entries stay hidden.");
+                        }}
                       >
-                        <Shuffle size={16} /> Preview & shuffle
+                        <Shuffle size={16} />{" "}
+                        {options.blind
+                          ? "Shuffle matchups"
+                          : "Preview & shuffle"}
                       </button>
                       <button
                         className="primary wide start-button"
@@ -1993,13 +2324,13 @@ export default function App() {
                       </button>
                     </aside>
                   </div>
-                  {preview && (
+                  {preview && !options.blind && (
                     <section className="preview-section">
                       <div className="section-heading">
                         <div>
                           <h2>A look at the opening round</h2>
                           <p>
-                            {preview.songs.length} songs ·{" "}
+                            {preview.songs.length} {unit} ·{" "}
                             {decisionCount(preview)} choices · Shuffle until it
                             feels right.
                           </p>
@@ -2025,7 +2356,7 @@ export default function App() {
                                 return (
                                   <div key={s.id}>
                                     <Cover song={s} albums={c.albums} />
-                                    <span>{s.title}</span>
+                                    <span>{entrantTitle(preview, s)}</span>
                                   </div>
                                 );
                               })}
@@ -2051,7 +2382,10 @@ export default function App() {
                     </button>
                     <span>
                       Match {run.picks.length + 1} of{" "}
-                      {decisionCount(run.definition)}
+                      {run.definition.options.mode === "secondChance"
+                        ? "up to "
+                        : ""}
+                      {decisionCount(run.definition, run)}
                     </span>
                     <div className="round-dots">
                       {run.definition.roundSizes.slice(1).map((_, i) => (
@@ -2074,10 +2408,30 @@ export default function App() {
                       key={`${run.id}:${match.round}`}
                     >
                       <h1>{stageLabel}</h1>
-                      {stageSize > 2 && <span>Top {stageSize}</span>}
-                      {stageSize === 2 && <span>One last matchup</span>}
+                      {run.definition.options.mode !== "secondChance" &&
+                        stageSize > 2 && <span>Top {stageSize}</span>}
+                      {run.definition.options.mode !== "secondChance" &&
+                        stageSize === 2 && <span>One last matchup</span>}
                     </div>
                   </div>
+                  {run.definition.options.blind && (
+                    <div className="blind-bar">
+                      <span role="status">
+                        {lastReveal
+                          ? "Last pick · " + lastReveal
+                          : "Blind mode · YouTube may show song information"}
+                      </span>
+                      <button
+                        className="text-button"
+                        onClick={() =>
+                          setRevealed(blind ? run.id + match.id : "")
+                        }
+                      >
+                        {blind ? <Eye size={16} /> : <EyeOff size={16} />}
+                        {blind ? "Reveal matchup" : "Hide details"}
+                      </button>
+                    </div>
+                  )}
                   <div
                     className={`matchup-grid players-${match.slots.length}`}
                     key={run.id + ":" + match.id}
@@ -2102,38 +2456,52 @@ export default function App() {
                         }}
                       >
                         <div className="song-title-row">
-                          <Cover song={song} albums={run.definition.albums} />
-                          <div>
-                            <h2 title={song.title}>{song.title}</h2>
-                            {run.definition.artists && (
-                              <div className="song-artist">
-                                {songArtist(run.definition, song)}
-                              </div>
-                            )}
-                            <span className="album-tag">
-                              {
-                                run.definition.albums.find(
-                                  (a) => a.id === song.albumId,
-                                )?.title
-                              }
-                            </span>
-                            {settings.showSongScores && (
-                              <SongScores
+                          {blind ? (
+                            <h2>Choice {String.fromCharCode(65 + i)}</h2>
+                          ) : (
+                            <>
+                              <Cover
                                 song={song}
-                                streamCount={
-                                  c.songs.find((entry) => entry.id === song.id)
-                                    ?.streamCount
-                                }
+                                albums={run.definition.albums}
                               />
-                            )}
-                          </div>
+                              <div>
+                                <h2 title={entrantTitle(run.definition, song)}>
+                                  {entrantTitle(run.definition, song)}
+                                </h2>
+                                {run.definition.artists && (
+                                  <div className="song-artist">
+                                    {songArtist(run.definition, song)}
+                                  </div>
+                                )}
+                                <span className="album-tag">
+                                  {run.definition.options.mode === "albums"
+                                    ? "Playing · " + song.title
+                                    : run.definition.albums.find(
+                                        (a) => a.id === song.albumId,
+                                      )?.title}
+                                </span>
+                                {settings.showSongScores && (
+                                  <SongScores
+                                    song={song}
+                                    streamCount={
+                                      c.songs.find(
+                                        (entry) =>
+                                          entry.id === entrantSourceId(song),
+                                      )?.streamCount
+                                    }
+                                  />
+                                )}
+                              </div>
+                            </>
+                          )}
                         </div>
                         <div className="player-wrap">
                           <button
                             className="mobile-listen secondary"
                             onClick={() => activate(song.id)}
                           >
-                            <Play size={14} /> Listen to {song.title}
+                            <Play size={14} /> Listen to{" "}
+                            {blind ? "choice " + (i + 1) : song.title}
                           </button>
                           <SongPlayer
                             ref={(controls) => {
@@ -2146,17 +2514,23 @@ export default function App() {
                                 ? savedPositions.get(song.id)
                                 : undefined
                             }
+                            blindLabel={
+                              blind
+                                ? "Choice " + String.fromCharCode(65 + i)
+                                : undefined
+                            }
                             artistName={songArtist(run.definition, song)}
                             song={
                               run.definition.sharedSources
                                 ? song
                                 : c.songs.find(
-                                    (entry) => entry.id === song.id,
+                                    (entry) =>
+                                      entry.id === entrantSourceId(song),
                                   ) || song
                             }
                             source={{
                               ...run.definition.sharedSources?.[song.id],
-                              ...sources[song.id],
+                              ...sources[entrantSourceId(song)],
                               ...(run.definition.options.startAt40
                                 ? {
                                     start:
@@ -2169,12 +2543,37 @@ export default function App() {
                             active={activeSong === song.id}
                             volume={settings.volume}
                             onActivate={() => activate(song.id)}
-                            onEdit={() => setEditing(song)}
+                            onEdit={
+                              blind
+                                ? undefined
+                                : () =>
+                                    setEditing(
+                                      c.songs.find(
+                                        (s) => s.id === entrantSourceId(song),
+                                      ) ?? song,
+                                    )
+                            }
                           />
+                          <button
+                            className="flag-video text-button"
+                            aria-pressed={
+                              !!sources[entrantSourceId(song)]?.reported
+                            }
+                            onClick={() => toggleReport(entrantSourceId(song))}
+                          >
+                            <Flag size={13} />
+                            {sources[entrantSourceId(song)]?.reported
+                              ? "Flagged"
+                              : "Flag video"}
+                          </button>
                         </div>
                         <button
                           className="choose-button"
-                          aria-label={`Choose ${song.title}`}
+                          aria-label={
+                            blind
+                              ? "Choose " + (i + 1)
+                              : "Choose " + entrantTitle(run.definition, song)
+                          }
                           disabled={busy}
                           onClick={() => void vote(song.id)}
                         >
@@ -2188,6 +2587,12 @@ export default function App() {
                     Swipe across to see the other song.
                   </p>
                   <div className="listening-toolbar">
+                    <PartyHostButton
+                      catalogSongs={c.songs}
+                      key={match.id}
+                      run={run}
+                      sources={sources}
+                    />
                     <button
                       className="text-button"
                       disabled={!run.picks.length || busy}
@@ -2235,31 +2640,27 @@ export default function App() {
                 </>
               ) : (
                 <div className="completed">
-                  <Trophy size={40} />
-                  <span className="completion-label">Your winner</span>
-                  <h1>
-                    {
-                      run.definition.songs.find(
-                        (s) =>
-                          s.id ===
-                          outcomes(run)[run.definition.matches.at(-1)!.id],
-                      )?.title
-                    }
-                  </h1>
-                  <p>
-                    {run.definition.artist.name} · {run.definition.songs.length}{" "}
-                    songs · {run.picks.length} decisions
-                  </p>
+                  <WinnerShowcase run={run} />
                   {!resultView && !listening && (
                     <ResultSong
                       key={run.id}
                       run={run}
                       song={championSong(run)}
-                      source={sources[championSong(run)?.id ?? ""]}
+                      source={
+                        sources[
+                          championSong(run)?.sourceSongId ??
+                            championSong(run)?.id ??
+                            ""
+                        ]
+                      }
                       volume={settings.volume}
                     />
                   )}
-                  <p>You followed your ears. Here’s where they took you.</p>
+                  <RunComparison run={run} />
+                  <ComparisonInvite
+                    key={run.id}
+                    run={freezeResult(run, sources)}
+                  />
                   <div className="inline centered">
                     <button
                       className="primary"
@@ -2334,20 +2735,44 @@ export default function App() {
                 {activeRuns.map((r) => (
                   <article className="run-row" key={r.id}>
                     <div className="record-stack">
-                      {r.definition.albums.slice(0, 3).map((a) => (
-                        <img key={a.id} src={a.cover} alt="" />
-                      ))}
+                      {matchSongs(r, currentMatch(r)!)
+                        .slice(0, 3)
+                        .map((song) => (
+                          <img
+                            key={song.id}
+                            src={
+                              r.definition.options.blind
+                                ? "/record.svg"
+                                : r.definition.albums.find(
+                                    (a) => a.id === song.albumId,
+                                  )?.cover
+                            }
+                            alt=""
+                          />
+                        ))}
                     </div>
                     <div>
                       <h2>
                         {r.definition.options.name || r.definition.artist.name}
                       </h2>
                       <p>
-                        {r.definition.songs.length} songs · {r.picks.length}/
-                        {decisionCount(r.definition)} picks ·{" "}
-                        {new Date(r.updatedAt).toLocaleDateString()}
+                        {matchRoundTitle(r.definition, currentMatch(r)!.round)}{" "}
+                        ·{" "}
+                        {r.definition.options.mode === "secondChance"
+                          ? "up to "
+                          : ""}
+                        {decisionCount(r.definition, r) - r.picks.length} picks
+                        left · {new Date(r.updatedAt).toLocaleDateString()}
                       </p>
+                      {!r.definition.options.blind && (
+                        <p className="resume-pair">
+                          {matchSongs(r, currentMatch(r)!)
+                            .map((s) => entrantTitle(r.definition, s))
+                            .join(" vs ")}
+                        </p>
+                      )}
                       <progress
+                        aria-label="Bracket progress"
                         value={r.picks.length}
                         max={decisionCount(r.definition)}
                       />
@@ -2417,6 +2842,7 @@ export default function App() {
                     {r.definition.options.name || r.definition.artist.name}
                   </button>
                 ))}
+              <HistoryInsights history={history} />
               <div className="history-grid">
                 {history.map((h) => (
                   <HistoryCard
@@ -2462,149 +2888,17 @@ export default function App() {
             </>
           )}
           {view === "library" && (
-            <>
-              <PageTitle
-                title="The record collection."
-                text={
-                  librarySelection
-                    ? `${librarySelection.name} · ${libraryAlbumCount} ${libraryAlbumCount === 1 ? "album" : "albums"} · ${libraryTracks.length} ${libraryTracks.length === 1 ? "track" : "tracks"}`
-                    : `${c.artists.length} artists · ${libraryAlbumCount} albums · ${libraryTracks.length} tracks`
-                }
-              />
-              <p className="field-note">
-                {
-                  libraryTracks.filter(
-                    (song) =>
-                      !(
-                        song.qualityEstimated ??
-                        /^Quality: .*estimate/i.test(song.scoreSource)
-                      ) && /RYM/i.test(song.scoreSource),
-                  ).length
-                }{" "}
-                tracks with verified quality scores ·{" "}
-                {
-                  libraryTracks.filter(
-                    (song) =>
-                      song.qualityEstimated ??
-                      /^Quality: .*estimate/i.test(song.scoreSource),
-                  ).length
-                }{" "}
-                estimated
-              </p>
-              <div className="library-tools">
-                <label className="search-field">
-                  <Search size={17} />
-                  <input
-                    placeholder="Find a song or album…"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
-                </label>
-                <select
-                  aria-label="Filter library by artist"
-                  value={libraryArtist}
-                  onChange={(e) => setLibraryArtist(e.target.value)}
-                >
-                  <option value="all">All artists</option>
-                  {sortedArtists.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  className="secondary"
-                  onClick={() => catalogInput.current?.click()}
-                >
-                  <Upload size={15} /> Import catalog
-                </button>
-              </div>
-              <p className="data-note">
-                Quality and popularity are initial estimates unless a source is
-                stated. Edit a song’s video to choose your preferred recording.
-                Catalog imports can add artists and albums.
-              </p>
-              <div className="library-table">
-                <div className="library-table-head">
-                  <span>Song / album</span>
-                  <span>Quality</span>
-                  <span>Popularity</span>
-                  <span>Video</span>
-                </div>
-                {libraryTracks
-                  .filter((s) =>
-                    (
-                      s.title +
-                      " " +
-                      c.albums.find((a) => a.id === s.albumId)?.title
-                    )
-                      .toLowerCase()
-                      .includes(query.toLowerCase()),
-                  )
-                  .slice(0, 250)
-                  .map((s) => (
-                    <div className="library-row" key={s.id}>
-                      <div>
-                        <button
-                          type="button"
-                          className="icon-button library-play"
-                          title={`Play ${s.title}`}
-                          aria-label={`Play ${s.title}`}
-                          onClick={() =>
-                            setListening({
-                              song: s,
-                              source: sources[s.id],
-                              artistName: c.artists
-                                .filter((artist) =>
-                                  s.artistIds.includes(artist.id),
-                                )
-                                .map((artist) => artist.name)
-                                .join(" & "),
-                            })
-                          }
-                        >
-                          <Play size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="library-song-details"
-                          onClick={() => setEditing(s)}
-                        >
-                          <Cover song={s} albums={c.albums} />
-                          <span>
-                            <strong>{s.title}</strong>
-                            <small>
-                              {c.albums.find((a) => a.id === s.albumId)?.title}
-                              {s.kind !== "song" ? ` · ${s.kind}` : ""}
-                            </small>
-                          </span>
-                        </button>
-                      </div>
-                      <span title={s.scoreSource}>{Math.round(s.quality)}</span>
-                      <span title={s.scoreSource}>
-                        {Math.round(s.popularity)}
-                      </span>
-                      <span>
-                        <button
-                          type="button"
-                          className="text-button"
-                          aria-label={`Edit video for ${s.title}`}
-                          onClick={() => setEditing(s)}
-                        >
-                          {sources[s.id]?.primary || s.youtubeId
-                            ? "Edit link"
-                            : "Add link"}
-                          <ArrowRight size={13} />
-                        </button>
-                      </span>
-                    </div>
-                  ))}
-              </div>
-              <p className="field-note">
-                Showing up to 250 matches. Search or filter to narrow the
-                collection.
-              </p>
-            </>
+            <CollectionBrowser
+              catalog={c}
+              artists={sortedArtists}
+              sources={sources}
+              onEdit={setEditing}
+              onImport={() => catalogInput.current?.click()}
+              onPlay={(song, artistName) =>
+                setListening({ song, artistName, source: sources[song.id] })
+              }
+              onReport={toggleReport}
+            />
           )}
           {view === "settings" && (
             <>
@@ -2937,7 +3231,7 @@ export default function App() {
                 <h2>The whole journey.</h2>
                 <p>
                   {run.definition.artist.name} · {run.picks.length} of{" "}
-                  {decisionCount(run.definition)} decisions made
+                  {decisionCount(run.definition, run)} decisions made
                 </p>
               </div>
               <div className="inline">
@@ -3023,32 +3317,28 @@ export default function App() {
           onClose={() => setEditing(null)}
           onSave={async (value, quality, popularity) => {
             try {
-              await storage.saveSource(editing.id, value);
-              setSources((s) => ({ ...s, [editing.id]: value }));
-              if (
+              const previous = sources[editing.id];
+              const changed =
                 quality !== editing.quality ||
-                popularity !== editing.popularity
-              ) {
-                const next = {
+                popularity !== editing.popularity;
+              const next: LocalSource = {
+                ...previous,
+                ...value,
+                score: changed ? { quality, popularity } : previous?.score,
+              };
+              if ((previous?.primary || editing.youtubeId) !== value.primary)
+                next.reported = false;
+              await storage.saveSource(editing.id, next);
+              setSources((s) => ({ ...s, [editing.id]: next }));
+              if (changed)
+                setCatalog({
                   ...c,
-                  songs: c.songs.map((s) =>
-                    s.id === editing.id
-                      ? {
-                          ...s,
-                          quality,
-                          popularity,
-                          scoreSource: "Personal override",
-                          qualityEstimated: undefined,
-                        }
-                      : s,
+                  songs: c.songs.map((song) =>
+                    song.id === editing.id
+                      ? applyScore(song, next.score)
+                      : song,
                   ),
-                };
-                localStorage.setItem(
-                  "musicbracket.catalog",
-                  JSON.stringify(next),
-                );
-                setCatalog(next);
-              }
+                });
               setEditing(null);
               notify(
                 "Song details saved. Existing brackets keep their original scores.",
@@ -3097,37 +3387,18 @@ export default function App() {
           const f = e.target.files?.[0];
           if (!f) return;
           try {
-            const data = JSON.parse(await f.text());
-            if (
-              !Array.isArray(data.artists) ||
-              !Array.isArray(data.albums) ||
-              !Array.isArray(data.songs) ||
-              !data.artists.length
-            )
-              throw Error("Expected artists, albums and songs arrays.");
-            const merged = {
-              ...c,
-              artists: [
-                ...new Map(
-                  [...c.artists, ...data.artists].map((a) => [a.id, a]),
-                ).values(),
-              ],
-              albums: [
-                ...new Map(
-                  [...c.albums, ...data.albums].map((a) => [a.id, a]),
-                ).values(),
-              ],
-              songs: [
-                ...new Map(
-                  [...c.songs, ...data.songs].map((a) => [a.id, a]),
-                ).values(),
-              ],
-            };
-            localStorage.setItem(
-              "musicbracket.catalog",
-              JSON.stringify(merged),
+            const data = validateCatalog(JSON.parse(await f.text()));
+            const saved = await storage.additions();
+            await storage.saveAdditions(
+              saved ? mergeCatalog(saved, data) : data,
             );
-            setCatalog(merged);
+            const merged = mergeCatalog(c, data);
+            setCatalog({
+              ...merged,
+              songs: merged.songs.map((song) =>
+                applyScore(song, sources[song.id]?.score),
+              ),
+            });
             notify("Catalog merged into your collection.");
           } catch (err) {
             setError((err as Error).message);
@@ -3151,21 +3422,26 @@ const mainMenuLinks = [
   { view: "settings", label: "Settings", icon: SettingsIcon },
 ] as const;
 function MainMenu({
-  albums,
+  featured,
+  onMix,
+  onShuffle,
   latestRun,
   onNew,
   onResume,
   onNavigate,
 }: {
-  albums: Album[];
+  featured: (typeof suggestedMixes)[number];
+  onMix?: () => void;
+  onShuffle: () => void;
   latestRun?: Run;
   onNew: () => void;
   onResume: (run: Run) => void;
   onNavigate: (view: View) => void;
 }) {
-  const sleeves = featuredSleeves.flatMap(
-    (id) => albums.find((album) => album.id === id) ?? [],
-  );
+  const sleeves = featuredSleeves.map((id) => ({
+    id,
+    cover: "/covers/" + id + ".jpg",
+  }));
   return (
     <div className="main-menu">
       <section className="menu-feature" aria-labelledby="menu-title">
@@ -3209,6 +3485,32 @@ function MainMenu({
           </div>
         )}
       </section>
+      <div className="featured-pick">
+        <button disabled={!onMix} onClick={onMix}>
+          <span className="featured-faces">
+            {featured.artists.slice(0, 3).map((id) => (
+              <img key={id} src={"/artists/" + id + ".webp?v=2"} alt="" />
+            ))}
+          </span>
+          <span>
+            <small>Suggested mix · {featured.size} songs</small>
+            <strong>{featured.name}</strong>
+          </span>
+          <ArrowRight size={18} />
+        </button>
+        <button
+          className="icon-button"
+          aria-label="Show another mix"
+          title="Show another mix"
+          onClick={onShuffle}
+        >
+          <Shuffle size={18} />
+        </button>
+        <a href="#party">
+          <Users size={18} />
+          Join a party
+        </a>
+      </div>
       <nav className="menu-index" aria-label="Main menu">
         {mainMenuLinks.map(({ view, label, icon: Icon }) => (
           <button key={view} onClick={() => onNavigate(view)}>

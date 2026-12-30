@@ -1,6 +1,6 @@
 import { ArrowRight, Play, GitBranch } from "lucide-react";
 import type { Definition } from "../types";
-import { decisionCount } from "../engine";
+import { decisionCount, entrantTitle } from "../engine";
 
 export function ChallengeLanding({
   definition,
@@ -23,6 +23,10 @@ export function ChallengeLanding({
     .slice(0, 2);
   const albumById = new Map(definition.albums.map((a) => [a.id, a]));
   const songById = new Map(definition.songs.map((s) => [s.id, s]));
+  const albumsMode = definition.options.mode === "albums";
+  const secondChance = definition.options.mode === "secondChance";
+  const blind = definition.options.blind;
+  const picks = decisionCount(definition);
   const fallback = (event: React.SyntheticEvent<HTMLImageElement>) => {
     event.currentTarget.onerror = null;
     event.currentTarget.src = "/record.svg";
@@ -42,25 +46,31 @@ export function ChallengeLanding({
             </figure>
           ))}
         </div>
-        <div className="challenge-sleeves" aria-label="Albums in this bracket">
-          {definition.albums.slice(0, 6).map((album) => (
-            <img
-              key={album.id}
-              src={album.cover || "/record.svg"}
-              alt={album.title}
-              title={album.title}
-              onError={fallback}
-            />
-          ))}
-        </div>
+        {!blind && (
+          <div
+            className="challenge-sleeves"
+            aria-label="Albums in this bracket"
+          >
+            {definition.albums.slice(0, 6).map((album) => (
+              <img
+                key={album.id}
+                src={album.cover || "/record.svg"}
+                alt={album.title}
+                title={album.title}
+                onError={fallback}
+              />
+            ))}
+          </div>
+        )}
       </div>
       <div className="challenge-intro">
         <p className="challenge-kind">
-          <GitBranch size={16} /> A bracket to play
+          <GitBranch size={16} />{" "}
+          {blind ? "Blind listening" : "A bracket to play"}
         </p>
         <h1>
           {definition.options.name.trim() ||
-            definition.artist.name + " song bracket"}
+            `${definition.artist.name} ${albumsMode ? "album" : secondChance ? "second-chance" : "song"} bracket`}
         </h1>
         <p className="challenge-artists">
           {artists.map((a) => a.name).join(" · ")}
@@ -87,17 +97,19 @@ export function ChallengeLanding({
           </div>
         </div>
         <dl className="challenge-facts">
-          <div>
-            <dt>Songs</dt>
-            <dd>{definition.songs.length}</dd>
-          </div>
+          {!albumsMode && (
+            <div>
+              <dt>Songs</dt>
+              <dd>{definition.songs.length}</dd>
+            </div>
+          )}
           <div>
             <dt>Albums</dt>
             <dd>{definition.albums.length}</dd>
           </div>
           <div>
             <dt>Picks to win</dt>
-            <dd>{decisionCount(definition)}</dd>
+            <dd>{secondChance ? `${picks - 1}–${picks}` : picks}</dd>
           </div>
         </dl>
       </div>
@@ -107,7 +119,7 @@ export function ChallengeLanding({
           <div className="challenge-matchups">
             {opening.map((match) => (
               <div className="challenge-match" key={match.id}>
-                {match.slots.map((slot) => {
+                {match.slots.map((slot, i) => {
                   const song =
                     "songId" in slot ? songById.get(slot.songId) : undefined;
                   if (!song) return null;
@@ -115,20 +127,27 @@ export function ChallengeLanding({
                     <div className="challenge-track" key={song.id}>
                       <img
                         src={
-                          albumById.get(song.albumId)?.cover || "/record.svg"
+                          (!blind && albumById.get(song.albumId)?.cover) ||
+                          "/record.svg"
                         }
                         alt=""
                         loading="lazy"
                         onError={fallback}
                       />
                       <span>
-                        <strong>{song.title}</strong>
-                        <small>
-                          {artists
-                            .filter((a) => song.artistIds.includes(a.id))
-                            .map((a) => a.name)
-                            .join(" & ")}
-                        </small>
+                        <strong>
+                          {blind
+                            ? `Entry ${i + 1}`
+                            : entrantTitle(definition, song)}
+                        </strong>
+                        {!blind && (
+                          <small>
+                            {artists
+                              .filter((a) => song.artistIds.includes(a.id))
+                              .map((a) => a.name)
+                              .join(" & ")}
+                          </small>
+                        )}
                       </span>
                     </div>
                   );

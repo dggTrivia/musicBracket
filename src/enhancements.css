@@ -1,0 +1,321 @@
+.featured-pick,
+.featured-pick button:first-child,
+.featured-pick a,
+.blind-bar,
+.setup-jump,
+.collection-pager,
+.collection-filters,
+.blind-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.featured-pick {
+  border-top: 1px solid var(--line);
+  padding: 13px 10px;
+  gap: 18px;
+}
+.featured-pick button:first-child {
+  text-align: left;
+  min-width: 0;
+}
+.featured-pick strong,
+.featured-pick small {
+  display: block;
+}
+.featured-pick strong {
+  font-size: 18px;
+}
+.featured-pick small {
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.featured-pick a {
+  margin-left: auto;
+  color: var(--green);
+  text-decoration: none;
+  font-weight: 700;
+  min-height: 44px;
+}
+.featured-pick button:hover,
+.featured-pick a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.featured-faces {
+  display: flex;
+  padding-left: 10px;
+}
+.featured-faces img {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2px solid var(--paper);
+  object-fit: cover;
+  margin-left: -10px;
+}
+.artist-entry {
+  display: grid;
+  position: relative;
+  min-width: 0;
+}
+.artist-entry .artist-choice {
+  width: 100%;
+  padding-right: 39px;
+}
+.favorite-artist {
+  position: absolute;
+  right: 1px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.favorite-artist:hover,
+.favorite-artist[aria-pressed="true"] {
+  color: var(--green);
+}
+.artist-entry .artist-choice[aria-pressed="true"] + button {
+  color: var(--paper);
+}
+.artist-entry .artist-choice:hover {
+  transform: none;
+}
+.advanced-options,
+.blind-option {
+  grid-column: 1/-1;
+  margin: 16px 0;
+  font-size: 14px;
+}
+.advanced-options {
+  border-block: 1px solid var(--line);
+}
+.advanced-options summary {
+  padding: 15px 0;
+  font-weight: 700;
+  cursor: pointer;
+  color: var(--green);
+}
+.advanced-options[open] {
+  padding-bottom: 14px;
+}
+.advanced-options .check-field {
+  margin-block: 8px;
+}
+.blind-option input {
+  accent-color: var(--green);
+  width: 18px;
+  height: 18px;
+}
+.blind-bar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-block: 10px 14px;
+  color: var(--green);
+  font-size: 14px;
+}
+.setup-jump {
+  display: none;
+}
+.setup-settings {
+  scroll-margin-top: 20px;
+}
+.setup-settings:focus,
+.record-collection h2:focus,
+.artist-picker-heading h2:focus {
+  outline: none;
+}
+.flag-video.text-button {
+  font-size: 11px;
+  color: var(--muted);
+  min-height: 27px;
+  margin: 2px 0;
+}
+.flag-video[aria-pressed="true"],
+.library-row button[aria-pressed="true"] {
+  color: var(--orange);
+}
+.run-row .resume-pair {
+  color: var(--ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.library-tools {
+  flex-wrap: wrap;
+  scroll-margin-top: 15px;
+}
+.library-tools input {
+  min-width: 0;
+}
+.collection-filters {
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+.collection-filters .secondary {
+  font-size: 13px;
+  min-height: 36px;
+  padding: 7px 12px;
+}
+.collection-filters button[aria-pressed="true"] {
+  background: var(--green);
+  color: var(--paper);
+  border-color: var(--green);
+}
+.collection-pager {
+  margin: 12px 0;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  font-size: 14px;
+  gap: 6px;
+}
+.collection-pager span {
+  margin-right: auto;
+  color: var(--muted);
+}
+.collection-pager select {
+  font: inherit;
+  padding: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.library-row > span small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.library-row > span:last-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.library-row > span:last-child button {
+  white-space: nowrap;
+}
+.compare-note {
+  text-align: center;
+  font-size: 16px;
+  color: var(--green);
+  margin-top: 20px;
+}
+@media (max-width: 900px) {
+  .setup-jump {
+    position: fixed;
+    display: flex;
+    justify-content: space-between;
+    z-index: 9;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -6px 18px #0002;
+    padding: 10px 18px calc(10px + env(safe-area-inset-bottom));
+    font-weight: 700;
+  }
+  .setup-jump .primary {
+    min-height: 44px;
+  }
+  .library-tools > select {
+    width: auto;
+    flex: 1;
+    min-width: 125px;
+  }
+}
+@media (max-width: 700px) {
+  .featured-pick {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-inline: 0;
+  }
+  .featured-pick button:first-child {
+    flex: 1;
+    gap: 8px;
+  }
+  .featured-pick strong {
+    font-size: 15px;
+  }
+  .featured-pick a {
+    width: 100%;
+    justify-content: center;
+    border-top: 1px solid var(--line);
+    margin-top: 8px;
+  }
+  .featured-faces img {
+    width: 33px;
+    height: 33px;
+  }
+  .library-table .library-row,
+  .library-table .library-table-head {
+    grid-template-columns: minmax(0, 1fr) 50px 61px;
+  }
+  .library-table .library-row > span:last-child {
+    grid-column: 1/-1;
+    justify-content: flex-end;
+    margin-top: -8px;
+  }
+  .library-row > div {
+    gap: 6px;
+  }
+  .library-table .library-row strong {
+    font-size: 13px;
+  }
+  .library-table .library-row small {
+    font-size: 11px;
+  }
+  .collection-filters .secondary {
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+}
+@media (max-width: 560px) {
+  .artist-grid:not(.artist-list) .artist-entry .artist-choice {
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 6px;
+    padding-right: 29px;
+  }
+  .artist-entry .favorite-artist {
+    width: 30px;
+  }
+  .artist-grid:not(.artist-list) .artist-name {
+    font-size: 15px;
+  }
+}
+
+.listening-toolbar {
+  flex-wrap: wrap;
+}
+.existing-comparison {
+  margin: 12px auto 36px;
+  max-width: 920px;
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.existing-comparison summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--green);
+}
+@media (max-width: 700px) {
+  .app .edge-trigger {
+    width: 27px;
+    padding-left: 5px;
+    transform: translate(-9px, -50%);
+    height: 44px;
+  }
+  .app .edge-trigger svg {
+    width: 14px;
+  }
+  .listening-toolbar .party-host-action {
+    order: 3;
+    flex: 1 0 100%;
+  }
+  .listening-toolbar .party-host-action button {
+    width: 100%;
+  }
+}

@@ -100,14 +100,20 @@ export function SourceEditor({
         </label>
         <div className="fields-pair">
           <label className="field">
-            Quality / 100
+            Quality / 10
             <input
               type="number"
               min="0"
-              max="100"
-              value={quality}
+              max="10"
+              step="0.01"
+              value={Number((quality / 10).toFixed(2))}
               onChange={(e) =>
-                setQuality(Math.min(100, Math.max(0, +e.target.value)))
+                setQuality(
+                  Math.min(
+                    100,
+                    Math.max(0, Math.round(+e.target.value * 100) / 10),
+                  ),
+                )
               }
             />
           </label>

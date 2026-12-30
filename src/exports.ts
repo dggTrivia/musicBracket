@@ -1,5 +1,14 @@
 import type { HistoryEntry, Run, Song, SourceOverride } from "./types";
-import { matchSongs, outcomes, songArtist } from "./engine";
+import {
+  bracketState,
+  entrantNoun,
+  entrantTitle,
+  matchRoundTitle,
+  matchSongs,
+  outcomes,
+  songArtist,
+  visibleMatches,
+} from "./engine";
 import { challengeSnapshot } from "./share";
 const palettes = {
   light: {
@@ -59,9 +68,9 @@ export async function renderHistoryEntry(
     id: run.id,
     name:
       run.definition.options.name ||
-      `${run.definition.artist.name} · ${run.definition.songs.length} songs`,
+      `${run.definition.artist.name} · ${run.definition.songs.length} ${entrantNoun(run.definition, run.definition.songs.length)}`,
     artist: run.definition.artist.name,
-    winner: winner?.title || "",
+    winner: winner ? entrantTitle(run.definition, winner) : "",
     completedAt: new Date().toISOString(),
     entrantCount: run.definition.songs.length,
     full,
@@ -107,25 +116,15 @@ export async function exportBracket(
 ): Promise<Blob> {
   await document.fonts.ready;
   const d = run.definition,
-    won = outcomes(run),
+    state = bracketState(run),
+    won = state.won,
     p =
       palettes[theme === "streaming" ? "streaming" : theme ? "dark" : "light"];
   const headingFont = theme === "streaming" ? "DM Sans" : "Fraunces";
   const final = d.matches.at(-1)!;
   const champion = d.songs.find((s) => s.id === won[final.id]);
-  let matches = d.matches;
-  if (mode === "top") {
-    const maxRound = Math.max(...d.matches.map((m) => m.round));
-    let start = maxRound;
-    for (let r = maxRound; r >= 0; r--) {
-      const candidates = d.matches
-        .filter((m) => m.round === r)
-        .reduce((a, m) => a + matchSongs(run, m).length, 0);
-      if (candidates <= limit) start = r;
-      else break;
-    }
-    matches = d.matches.filter((m) => m.round >= start);
-  }
+  const matches = visibleMatches(run, mode === "top" ? limit : undefined);
+  const secondChance = d.options.mode === "secondChance";
   const rounds = [...new Set(matches.map((m) => m.round))];
   const rows = Math.max(
     ...rounds.map((r) =>
@@ -182,7 +181,7 @@ export async function exportBracket(
   };
   text("MusicBracket", pad, 72, 38, headingFont);
   text(
-    `${d.artist.name} · ${d.songs.length} songs · ${mode === "full" ? "The complete bracket" : `Final stages · up to ${limit} songs`}`,
+    `${d.artist.name} · ${d.songs.length} ${entrantNoun(d, d.songs.length)} · ${mode === "full" ? "The complete bracket" : `Final stages · up to ${limit} ${entrantNoun(d, limit)}`}`,
     pad,
     108,
     18,
@@ -195,7 +194,9 @@ export async function exportBracket(
   ctx.lineTo(width - pad, 132);
   ctx.stroke();
   text(
-    champion ? `${champion.title} takes the crown.` : "Your listening journey.",
+    champion
+      ? `${entrantTitle(d, champion)} takes the crown.`
+      : "Your listening journey.",
     pad,
     195,
     40,
@@ -203,7 +204,9 @@ export async function exportBracket(
     p.green,
   );
   text(
-    "One listener. Every decision. Follow your ears.",
+    secondChance
+      ? "Dashed lines show where entrants go after their first loss."
+      : "One listener. Every decision. Follow your ears.",
     pad,
     230,
     16,
@@ -217,8 +220,8 @@ export async function exportBracket(
     y: number,
     winner: boolean,
   ) => {
-    if (winner) {
-      ctx.fillStyle = p.winner;
+    if (winner || secondChance) {
+      ctx.fillStyle = winner ? p.winner : p.bg;
       ctx.fillRect(x - 8, y - 41, col - 42, 58);
     }
     const art = s ? covers.get(s.albumId) : null;
@@ -229,69 +232,86 @@ export async function exportBracket(
     }
     ctx.fillStyle = winner ? p.green : p.ink;
     ctx.font = `${winner ? "600" : "400"} 17px "DM Sans"`;
-    let title = s?.title || "Bye";
+    let title = s ? entrantTitle(d, s) : "Bye";
     while (ctx.measureText(title).width > col - 115)
       title = title.slice(0, -2) + "…";
     ctx.fillText(title, x + 54, y - 12);
     ctx.font = '11px "DM Sans"';
     ctx.fillStyle = p.soft;
     ctx.fillText(
-      (s && d.artists
-        ? songArtist(d, s)
-        : d.albums.find((a) => a.id === s?.albumId)?.title || ""
+      (s && d.options.mode === "albums"
+        ? `Sample · ${s.title}`
+        : s && d.artists
+          ? songArtist(d, s)
+          : d.albums.find((a) => a.id === s?.albumId)?.title || ""
       ).slice(0, 38),
       x + 54,
       y + 6,
     );
   };
-  rounds.forEach((r, ci) => {
+  const layouts = rounds.map((r, ci) => {
     const ms = matches.filter((m) => m.round === r),
       x = pad + ci * col;
-    const count = ms.reduce((n, m) => n + matchSongs(run, m).length, 0);
-    text(
-      ms.length === 1 ? "Final" : `${count} songs remaining`,
-      x,
-      header + 25,
-      18,
-      headingFont,
-      p.green,
-    );
     const totalHeight = height - header - 100;
     const groupWeight = ms.reduce(
       (total, m) => total + m.slots.length + 0.35,
       0,
     );
     let offset = header + 48;
-    ms.forEach((m) => {
+    const groups = ms.map((m) => {
       const unit = ((m.slots.length + 0.35) * totalHeight) / groupWeight;
-      const songs = matchSongs(run, m),
+      const songs = matchSongs(run, m, state),
         cy = offset + unit / 2,
         top = cy - ((songs.length - 1) * row) / 2 + 12;
       offset += unit;
+      positions.set(m.id, { x: x + col - 50, y: cy - 12 });
+      return { m, songs, top, cy };
+    });
+    return { r, x, groups };
+  });
+  for (const { x, groups } of layouts) {
+    ctx.strokeStyle = p.line;
+    for (const { m, cy } of groups) {
+      for (const slot of m.slots) {
+        if (!("matchId" in slot)) continue;
+        const start = positions.get(slot.matchId);
+        if (!start) continue;
+        ctx.setLineDash(slot.advance === "loser" ? [5, 4] : []);
+        ctx.beginPath();
+        ctx.moveTo(start.x, start.y);
+        ctx.lineTo(start.x + 18, start.y);
+        ctx.lineTo(start.x + 18, cy - 12);
+        ctx.lineTo(x - 16, cy - 12);
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.setLineDash([]);
+  for (const { r, x, groups } of layouts) {
+    const count = groups.reduce((n, group) => n + group.songs.length, 0);
+    text(
+      secondChance
+        ? matchRoundTitle(d, r)
+        : groups.length === 1
+          ? "Final"
+          : `${count} ${entrantNoun(d, count)} remaining`,
+      x,
+      header + 25,
+      18,
+      headingFont,
+      p.green,
+    );
+    for (const { m, songs, top } of groups) {
       songs.forEach((s, j) =>
         drawSong(s, x, top + j * row, won[m.id] === s.id),
       );
-      positions.set(m.id, { x: x + col - 50, y: cy - 12 });
       ctx.strokeStyle = p.line;
       ctx.beginPath();
       ctx.moveTo(x - 12, top - 48);
       ctx.lineTo(x + col - 42, top - 48);
       ctx.stroke();
-      if (ci > 0)
-        for (const slot of m.slots)
-          if ("matchId" in slot) {
-            const start = positions.get(slot.matchId);
-            if (start) {
-              ctx.beginPath();
-              ctx.moveTo(start.x, start.y);
-              ctx.lineTo(start.x + 18, start.y);
-              ctx.lineTo(start.x + 18, cy - 12);
-              ctx.lineTo(x - 16, cy - 12);
-              ctx.stroke();
-            }
-          }
-    });
-  });
+    }
+  }
   text(
     `${new Date().toLocaleDateString("en-GB")}  /  musicbracket  /  Tournament placement, not a complete ranking`,
     pad,

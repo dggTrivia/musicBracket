@@ -14,6 +14,7 @@ export interface Album {
 }
 export interface Song {
   id: string;
+  sourceSongId?: string;
   title: string;
   artistIds: string[];
   albumIds: string[];
@@ -36,7 +37,11 @@ export interface Catalog {
   sources?: unknown[];
   issues?: string[];
 }
+export type BracketMode = "classic" | "albums" | "secondChance";
+
 export interface BracketOptions {
+  mode?: BracketMode;
+  blind?: boolean;
   artistId: string;
   artistAlbums?: Record<string, string[]>;
   albumIds: string[];
@@ -51,10 +56,14 @@ export interface BracketOptions {
   seed: number;
   name: string;
 }
+export type MatchSlot =
+  { songId: string } | { matchId: string; advance?: "loser" };
+
 export interface Match {
   id: string;
   round: number;
-  slots: ({ songId: string } | { matchId: string })[];
+  branch?: "winners" | "losers" | "grandFinal" | "reset";
+  slots: MatchSlot[];
 }
 export interface Definition {
   version: 1;
@@ -104,8 +113,10 @@ export interface SourceOverride {
   primary?: string;
   backup?: string;
   start?: number;
+  reported?: boolean;
 }
 export interface Settings {
+  favoriteArtists?: string[];
   showSongScores?: boolean;
   appearance?: "soul" | "streaming";
   resumeSongs?: boolean;

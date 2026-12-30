@@ -1,4 +1,4 @@
-import { decisionCount, validateDefinition } from "./engine";
+import { entrantSourceId, resolveBracket, validateDefinition } from "./engine";
 import type { Definition, Run, SourceOverride } from "./types";
 
 export type ResultView = "full" | "top" | "top8";
@@ -7,34 +7,27 @@ export function restoreResult(definition: Definition, picks: string): Run {
   if (picks.length > 25_000 || !/^[0-9]+(?:\.[0-9]+)*$/.test(picks))
     throw Error("Invalid result picks.");
   const indexes = picks.split(".");
-  if (indexes.length !== decisionCount(definition))
-    throw Error("Incomplete result.");
   const run: Run = {
     id: definition.id,
     definition,
     picks: [],
     updatedAt: definition.createdAt,
   };
-  const winners = new Map<string, string>();
   let next = 0;
-  for (const match of definition.matches) {
-    const candidates = match.slots.map((slot) =>
-      "songId" in slot ? slot.songId : winners.get(slot.matchId),
-    );
-    const winner =
-      candidates.length === 1
-        ? candidates[0]
-        : definition.songs[Number(indexes[next++])]?.id;
+  const { won } = resolveBracket(definition, (match, candidates) => {
+    if (next >= indexes.length) throw Error("Incomplete result.");
+    const winner = definition.songs[Number(indexes[next++])]?.id;
     if (!winner || !candidates.includes(winner))
       throw Error("Invalid matchup winner.");
-    winners.set(match.id, winner);
-    if (candidates.length > 1)
-      run.picks.push({
-        matchId: match.id,
-        songId: winner,
-        at: definition.createdAt,
-      });
-  }
+    run.picks.push({
+      matchId: match.id,
+      songId: winner,
+      at: definition.createdAt,
+    });
+    return winner;
+  });
+  if (next !== indexes.length || !won[definition.matches.at(-1)!.id])
+    throw Error("Invalid result picks.");
   return run;
 }
 
@@ -54,9 +47,10 @@ export async function createResultLink(
   mode: ResultView,
   base: string,
 ) {
+  const picks = resultPicks(run);
+  restoreResult(run.definition, picks);
   const portable = await createPortableChallengeLink(run.definition, base);
   const url = new URL(base);
-  const picks = resultPicks(run);
   const suffix = mode === "top8" ? "/8" : mode === "top" ? "/16" : "";
   if (
     /^(localhost|127(?:\.\d+){3}|\[::1\])$|\.localhost$/i.test(url.hostname)
@@ -142,6 +136,34 @@ export function challengeSnapshot(
   definition: Definition,
   overrides: Record<string, SourceOverride>,
 ): Definition {
+  const sharedSources: Record<string, SourceOverride> = {};
+  const songs = definition.songs.map((song) => {
+    const source = {
+      ...overrides[entrantSourceId(song)],
+      ...overrides[song.id],
+    };
+    if (typeof source.start === "number")
+      sharedSources[song.id] = { start: source.start };
+    return {
+      id: song.id,
+      ...(song.sourceSongId ? { sourceSongId: song.sourceSongId } : {}),
+      title: song.title,
+      artistIds: song.artistIds,
+      albumIds: song.albumIds,
+      albumId: song.albumId,
+      kind: song.kind,
+      quality: song.quality,
+      qualityEstimated:
+        (song.qualityEstimated ??
+          /^Quality: .*estimate/i.test(song.scoreSource)) ||
+        undefined,
+      popularity: song.popularity,
+      scoreSource: "Shared bracket",
+      duration: song.duration,
+      youtubeId: source.primary || song.youtubeId,
+      backupYoutubeId: source.backup || song.backupYoutubeId,
+    };
+  });
   return {
     version: 1,
     id: definition.id,
@@ -161,29 +183,8 @@ export function challengeSnapshot(
         credit,
       }),
     ),
-    songs: definition.songs.map((song) => ({
-      id: song.id,
-      title: song.title,
-      artistIds: song.artistIds,
-      albumIds: song.albumIds,
-      albumId: song.albumId,
-      kind: song.kind,
-      quality: song.quality,
-      qualityEstimated:
-        (song.qualityEstimated ??
-          /^Quality: .*estimate/i.test(song.scoreSource)) ||
-        undefined,
-      popularity: song.popularity,
-      scoreSource: "Shared bracket",
-      duration: song.duration,
-      youtubeId: overrides[song.id]?.primary || song.youtubeId,
-      backupYoutubeId: overrides[song.id]?.backup || song.backupYoutubeId,
-    })),
-    sharedSources: Object.fromEntries(
-      definition.songs
-        .filter((song) => typeof overrides[song.id]?.start === "number")
-        .map((song) => [song.id, { start: overrides[song.id].start }]),
-    ),
+    songs,
+    sharedSources,
   };
 }
 
